@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
 import { HomePage } from './features/public/HomePage';
 
@@ -15,6 +15,8 @@ const PublicFormPage = lazy(() =>
     default: module.PublicFormPage,
   })),
 );
+
+const commercialModulesEnabled = false as boolean;
 
 export const router = createBrowserRouter([
   {
@@ -34,11 +36,11 @@ export const router = createBrowserRouter([
   },
   {
     path: '/reportes/compartido/:token',
-    element: (
+    element: commercialModulesEnabled ? (
       <Suspense fallback={<div className="page">Cargando reporte compartido...</div>}>
         <SharedSalesReportPage />
       </Suspense>
-    ),
+    ) : <Navigate to="/admin" replace />,
   },
   {
     path: '/formularios/:slug',
