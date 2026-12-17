@@ -95,7 +95,7 @@ test('unidades por pieza mantienen el comportamiento anterior', () => {
   assert.equal(resolveShippingQuantity(roll({ sku: 'RIBBON-01', uom: 'Piezas', quantity: 4 })).physicalQuantity, 4);
 });
 
-test('permite poner una caja térmica cerrada dentro de un embalaje adicional', () => {
+test('retira embalaje adicional si la caja térmica cerrada queda sola', () => {
   const lines = [thermal()];
   const box = { id: 'large', name: 'Grande', internal_code: 'G', is_active: true, sort_order: 1,
     length: 100, width: 100, height: 100, empty_weight: 1, max_weight: 100,
@@ -103,7 +103,9 @@ test('permite poner una caja térmica cerrada dentro de un embalaje adicional', 
   const result=preparePackingQuote({ version: 1, strategy: 'BALANCED', lines,
     assignments: [{ id: 'changed', packagingTypeId: 'large', unitIds: ['1:1:1'] }] }, [box]);
   assert.equal(result.plan.status,'READY_FOR_QUOTE');
-  assert.equal(result.plan.metrics.grossWeight,2.8);
+  assert.equal(result.plan.metrics.grossWeight,1.8);
+  assert.equal(result.plan.packages[0].packagingTypeId,null);
+  assert.equal(result.plan.packages[0].packagingWeight,0);
 });
 
 test('orden mixta conserva cajas cerradas y convierte solo la línea en millares', () => {

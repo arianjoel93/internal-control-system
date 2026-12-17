@@ -8,7 +8,7 @@ import type {
   ShippingQuoteRow,
 } from '../../lib/types';
 import type { ShippingPackageDraft } from './shippingQuoteMath';
-import type { ProductRules, PackingRequest } from '../../../supabase/functions/_shared/shipping-packing';
+import type { ProductRules, PackingRequest, PackingEngine } from '../../../supabase/functions/_shared/shipping-packing';
 import type { CatalogImportRow, LogisticsMetadata } from '../../../supabase/functions/_shared/shipping-catalog';
 
 export type ShippingPhysicalRules = {
@@ -25,7 +25,7 @@ export type ShippingAccess = {
 
 export type ShippingBootstrap = {
   access: ShippingAccess;
-  config: ShippingCarrierConfig | null;
+  config: (ShippingCarrierConfig & { packing_engine?: PackingEngine }) | null;
   packageTypes: ShippingPackageType[];
 };
 
@@ -304,6 +304,10 @@ export async function testShippingCarrierConnection() {
   return invokeShippingFunction<{ message: string }>('testConnection');
 }
 
+export async function saveShippingPackingEngine(engine: PackingEngine) {
+  return invokeShippingFunction<{ config: NonNullable<ShippingBootstrap['config']> }>('savePackingEngine', { engine });
+}
+
 export async function saveShippingPackageType(payload: ShippingPackageTypeDraft) {
   return invokeShippingFunction<{ packageType: ShippingPackageType }>('savePackageType', payload);
 }
@@ -421,3 +425,4 @@ async function readFunctionErrorDetail(error: unknown) {
   }
   return null;
 }
+

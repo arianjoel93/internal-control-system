@@ -1,9 +1,13 @@
+import {signShippingDraft,verifyShippingDraft} from '../_shared/shipping-draft.ts';
+import {shippingPreparationNames} from '../_shared/shipping-people.ts';
+import {normalizeShippingCost,normalizeShippingCostFilters,shippingQuoteCostMxn,fetchShippingUsdMxn} from '../_shared/shipping-costs.ts';
+import {validateActualPackages,validatePreparationTransition,decodeEvidencePhoto,shippingRoleCapabilities} from '../_shared/shipping-logistics.ts';
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import * as XLSX from 'npm:xlsx@0.18.5';
 import { normalizeCatalogValues, normalizeLogisticsMetadata, catalogComputedWeights, catalogMetadataEqual, parseCatalogSheets, mergeCatalogCandidate, resolveIndividualLogistics, bracketedProductReference, supportsStandardPresentation, type CatalogImportRow } from '../_shared/shipping-catalog.ts';
-import { FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG, normalizePackaging, preparePackingQuote,
-  type PackingRequest, type PackingPlan } from '../_shared/shipping-packing.ts';
+import { FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG, normalizePackaging, preparePackingQuote, isServicePackingLine,
+  DEFAULT_PACKING_ENGINE, isPackingEngine, type PackingEngine, type PackingRequest, type PackingPlan } from '../_shared/shipping-packing.ts';
 import {
   assertOdooEnvironment,
   authenticateWithDatabaseCandidates as connectOdooReadOnly,
@@ -18,6 +22,8 @@ import {
 
 type SupabaseClient = ReturnType<typeof createClient>;
 type Access = {
+  canPrepare?: boolean;
+  canViewHistory?: boolean;
   canAccess: boolean;
   isAdmin: boolean;
   viewAll: boolean;
@@ -41,6 +47,7 @@ const FEDEX_MAX_ATTEMPTS = 4;
 type CarrierSettings = {
   id: string;
   carrier: 'FEDEX';
+  packing_engine?: PackingEngine;
   environment: 'SANDBOX' | 'PRODUCTION';
   is_active: boolean;
   fedex_base_url: string;
@@ -244,6 +251,158 @@ Deno.serve(async (req) => {
     const access = await getShippingAccess(adminClient, user.id, user.email, user.app_metadata);
     if (!access.canAccess) return jsonResponse({ error: 'No tienes permisos para usar el Cotizador de Envíos.' }, 403);
 
+    if (action === 'submitPreparation') {
+      const draftToken=readText(body.submissionToken);
+      const quote=(draftToken?await verifyShippingDraft(draftToken,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??'',user.id):await getQuoteDetail(adminClient,requiredText(body.quoteId,'Selecciona una cotización.'),user.id,access)) as Awaited<ReturnType<typeof getQuoteDetail>>;
+      if(quote&&quote.id!==body.quoteId)return jsonResponse({error:'La cotización no coincide.'},400);
+      if(!quote || quote.status!=='SUCCESS')return jsonResponse({error:'Cotización no disponible o sin tarifa válida.'},400);
+      const plan=isRecord(quote.selected_packing_plan)?quote.selected_packing_plan:null;
+      if(!plan||!Array.isArray(plan.packages)||!plan.packages.length)return jsonResponse({error:'Esta cotización no incluye contenido por paquete. Genera una nueva con el motor de embalaje.'},400);
+      const rate=quote.rates.find(r=>r.id===body.rateId);
+      if(!rate)return jsonResponse({error:'Selecciona una tarifa de esta cotización.'},400);
+      const fx=rate.currency.toUpperCase()==='MXN'?null:await fetchShippingUsdMxn();
+      const quotedMxn=shippingQuoteCostMxn(rate,fx?.rate??1);
+      const {data,error}=await adminClient.rpc('submit_shipping_quote_snapshot',{p_quote:draftToken?quote:null,p_preparation:{quote_id:quote.id,seller_id:quote.user_id,seller_email:quote.user_email,submitted_by:user.id,submitted_email:user.email,
+        order_name:quote.odoo_order_name,destination:quote.destination,quoted_shipping_cost:quotedMxn,actual_shipping_cost:quotedMxn,cost_currency:'MXN',cost_conversion:fx?{...fx,originalCurrency:rate.currency,originalQuoted:rate.total_amount}:null,proposal:{quoteNumber:quote.quote_number,plan,rate,packages:quote.packages}}});
+      if(error?.code==='23505')return jsonResponse({error:'Esta cotización ya fue enviada a Logística.'},409);
+      if(error)throw error;
+      return jsonResponse({data:{preparation:data}});
+    }
+    if (['quotePreparation','getPreparationQuote','uploadPreparationPhoto','preparationEvidence','preparationEvents'].includes(action)) {
+      if(!access.canPrepare)return jsonResponse({error:'Solo Logística y administradores pueden acceder a la preparación.'},403);
+      const {data:preparation,error}=await adminClient.from('shipping_preparations').select('*').eq('id',requiredText(body.id,'Selecciona un envío.')).single();
+      if(error)throw error;
+      if(action==='preparationEvents'){
+        const {data,error}=await adminClient.from('shipping_preparation_events').select('id,action,actor_email,created_at').eq('preparation_id',preparation.id).order('created_at',{ascending:false}).limit(100);
+        if(error)throw error;return jsonResponse({data:{events:data}});
+      }
+      if(action==='preparationEvidence'){
+        const {data,error}=await adminClient.from('shipping_preparation_evidence').select('*').eq('preparation_id',preparation.id).order('created_at');
+        if(error)throw error;
+        const photos=await Promise.all((data??[]).map(async photo=>{
+          const signed=await adminClient.storage.from('shipping-evidence').createSignedUrl(photo.path,3600);
+          if(signed.error)throw signed.error;return {...photo,url:signed.data.signedUrl};
+        }));
+        return jsonResponse({data:{photos}});
+      }
+      if(action==='getPreparationQuote'){
+        const quote=preparation.actual_quote_id?await getQuoteDetail(adminClient,preparation.actual_quote_id,user.id,{...access,viewAll:true}):null;
+        return jsonResponse({data:{quote}});
+      }
+      if(preparation.responsible_id!==user.id&&!access.isAdmin)return jsonResponse({error:'Solo el responsable puede modificar este envío.'},403);
+      if(action==='uploadPreparationPhoto'){
+        if(!['PREPARING','CONFIRMED'].includes(preparation.status))return jsonResponse({error:'Inicia la preparación antes de agregar evidencias.'},400);
+        const extensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+        const extension=extensions[body.mimeType];
+        if(!extension||typeof body.base64!=='string'||body.base64.length>7_000_000)return jsonResponse({error:'Usa imágenes JPG, PNG o WebP de hasta 5 MB.'},400);
+        const bytes=decodeEvidencePhoto(body.base64,body.mimeType);
+        const bucket=await adminClient.storage.getBucket('shipping-evidence');
+        if(bucket.data?.public)throw new Error('El contenedor de evidencias debe ser privado.');
+        if(bucket.error){
+          const created=await adminClient.storage.createBucket('shipping-evidence',{public:false,fileSizeLimit:5*1024*1024,allowedMimeTypes:Object.keys(extensions)});
+          if(created.error){const retry=await adminClient.storage.getBucket('shipping-evidence');if(retry.error)throw created.error;}
+        }
+        const path=preparation.id+'/'+crypto.randomUUID()+'.'+extension;
+        const uploaded=await adminClient.storage.from('shipping-evidence').upload(path,bytes,{contentType:body.mimeType,upsert:false});
+        if(uploaded.error)throw uploaded.error;
+        const inserted=await adminClient.from('shipping_preparation_evidence').insert({preparation_id:preparation.id,actor_id:user.id,actor_email:user.email,path,
+          file_name:typeof body.fileName==='string'?body.fileName.slice(0,180):'Evidencia',mime_type:body.mimeType});
+        if(inserted.error){await adminClient.storage.from('shipping-evidence').remove([path]);throw inserted.error;}
+        return jsonResponse({data:{uploaded:true}});
+      }
+      if(preparation.status!=='CONFIRMED')return jsonResponse({error:'Confirma el embalaje real antes de recotizar.'},400);
+      if(body.updatedAt!==preparation.updated_at)return jsonResponse({error:'El envío cambió. Actualiza antes de cotizar.'},409);
+      const expected=preparation.proposal.plan.packages.flatMap(p=>p.items.map(i=>i.unit.id));
+      const actual=validateActualPackages(preparation.actual_packages,expected);
+      if(actual.some(p=>!p.measured))return jsonResponse({error:'Faltan medidas verificadas.'},400);
+      const quote=await createQuote(adminClient,{destination:preparation.destination,odooOrderName:preparation.order_name,
+        packages:actual.map((p,index)=>({id:'actual-'+index,packageTypeId:null,name:p.name,quantity:1,contentWeight:p.weightKg,
+          length:p.length,width:p.width,height:p.height,dimensionUnit:'CM',weightUnit:'KG'}))},user.id,user.email??null,true);
+      const saved=await adminClient.from('shipping_preparations').update({actual_quote_id:quote.id,updated_at:new Date().toISOString(),responsible_id:user.id,responsible_email:user.email})
+        .eq('id',preparation.id).eq('updated_at',preparation.updated_at).select('*').maybeSingle();
+      if(saved.error)throw saved.error;if(!saved.data)return jsonResponse({error:'El envío cambió durante la consulta. La cotización quedó en tu historial.'},409);
+      return jsonResponse({data:{quote,preparation:saved.data}});
+    }
+    if (action === 'preparationPendingCount') {
+      if(!access.canPrepare)return jsonResponse({error:'Sin acceso a preparación de envíos.'},403);
+      const {count,error}=await adminClient.from('shipping_preparations').select('id',{count:'exact',head:true}).eq('status','PENDING');
+      if(error)throw error;return jsonResponse({data:{count:count??0}});
+    }
+    if ((action==='listQuotes'||action==='getQuote')&&access.canViewHistory===false)return jsonResponse({error:'El perfil Logística consulta los envíos desde Preparación de envíos.'},403);
+    if (action === 'getPreparation') {
+      if(!access.canPrepare)return jsonResponse({error:'Sin acceso a los envíos.'},403);
+      const {data,error}=await adminClient.from('shipping_preparations').select('*').eq('id',requiredText(body.id,'Selecciona un envío.')).single();
+      if(error)throw error;return jsonResponse({data:{preparation:data}});
+    }
+    if (action === 'preparationCostHistory') {
+      if(!access.canPrepare)return jsonResponse({error:'Solo Logística y administradores pueden consultar los costos.'},403);
+      let filters;try{filters=normalizeShippingCostFilters(body);}catch(error){return jsonResponse({error:error instanceof Error?error.message:'Filtros no válidos.'},400);}
+      const {data,error}=await adminClient.rpc('shipping_preparation_cost_report',{p_currency:filters.currency,p_date_from:filters.dateFrom,p_date_to:filters.dateTo,p_search:filters.search,p_page:filters.page,p_page_size:filters.pageSize});
+      if(error)throw error;return jsonResponse({data});
+    }
+    if (action === 'savePreparationCost') {
+      if(!access.canPrepare)return jsonResponse({error:'Solo Logística y administradores pueden registrar costos.'},403);
+      const {data:previous,error:readError}=await adminClient.from('shipping_preparations').select('*').eq('id',requiredText(body.id,'Selecciona un envío.')).single();
+      if(readError)throw readError;
+      if(!['PREPARING','CONFIRMED','DISPATCHED'].includes(previous.status))return jsonResponse({error:'Inicia la preparación antes de registrar el costo real.'},400);
+      if(previous.status!=='DISPATCHED'&&previous.responsible_id!==user.id&&!access.isAdmin)return jsonResponse({error:'Solo el responsable o un administrador puede modificar el costo.'},403);
+      let amount;try{amount=normalizeShippingCost(body.actualCost);}catch(error){return jsonResponse({error:error instanceof Error?error.message:'Costo no válido.'},400);}
+      const now=new Date().toISOString();
+      const {data,error}=await adminClient.from('shipping_preparations').update({actual_shipping_cost:amount,actual_cost_confirmed_at:now,actual_cost_confirmed_by:user.id,actual_cost_confirmed_email:user.email,updated_at:now})
+        .eq('id',previous.id).eq('updated_at',body.updatedAt).select('*').maybeSingle();
+      if(error)throw error;if(!data)return jsonResponse({error:'El envío cambió. Actualiza los datos antes de guardar el costo.'},409);
+      return jsonResponse({data:{preparation:data}});
+    }
+    if (action === 'listPreparations') {
+      if(!access.canPrepare)return jsonResponse({error:'Solo Logística y administradores pueden revisar la bandeja.'},403);
+      const page=Math.min(100000,Math.max(1,Math.trunc(Number(body.page)||1))),size=20;
+      let query=adminClient.from('shipping_preparations').select('*',{count:'exact'}).order('created_at',{ascending:false}).order('id').range((page-1)*size,page*size-1);
+      if(['PENDING','PREPARING','CONFIRMED','DISPATCHED'].includes(body.status))query=query.eq('status',body.status);
+      const search=typeof body.search==='string'?body.search.replace(/[^\p{L}\p{N}@. -]/gu,'').trim().slice(0,100):'';
+      if(search){
+        const {data:matchedPeople,error:peopleError}=await adminClient.from('admin_module_permissions').select('user_id,email').ilike('full_name',`%${search}%`).limit(100);
+        if(peopleError)throw peopleError;
+        const ids=(matchedPeople??[]).map(person=>person.user_id).filter(Boolean);
+        const matchedEmails=(matchedPeople??[]).map(person=>person.email).filter(Boolean).map(email=>JSON.stringify(email));
+        query=query.or(`order_name.ilike.%${search}%,seller_email.ilike.%${search}%${ids.length?',seller_id.in.('+ids.join(',')+')':''}${matchedEmails.length?',seller_email.in.('+matchedEmails.join(',')+')':''}`);
+      }
+      const {data,count,error}=await query;if(error)throw error;
+      const rows=data??[];
+      const userIds=[...new Set(rows.flatMap(row=>[row.seller_id,row.responsible_id]).filter(Boolean))];
+      const emails=[...new Set(rows.flatMap(row=>[row.seller_email,row.responsible_email]).filter(Boolean).map(email=>email.trim().toLowerCase()))];
+      const [byId,byEmail]=await Promise.all([
+        userIds.length?adminClient.from('admin_module_permissions').select('user_id,email,full_name').in('user_id',userIds):Promise.resolve({data:[],error:null}),
+        emails.length?adminClient.from('admin_module_permissions').select('user_id,email,full_name').in('email',emails):Promise.resolve({data:[],error:null})
+      ]);
+      if(byId.error)throw byId.error;if(byEmail.error)throw byEmail.error;
+      return jsonResponse({data:{preparations:shippingPreparationNames(rows,[...(byId.data??[]),...(byEmail.data??[])]),total:count??0}});
+    }
+    if (action === 'savePreparation') {
+      if(!access.canPrepare)return jsonResponse({error:'Solo Logística y administradores pueden preparar envíos.'},403);
+      const {data:previous,error:readError}=await adminClient.from('shipping_preparations').select('*').eq('id',requiredText(body.id,'Selecciona un envío.')).single();
+      if(readError)throw readError;
+      validatePreparationTransition(previous.status,body.status);
+      if(previous.responsible_id&&previous.responsible_id!==user.id&&!access.isAdmin)return jsonResponse({error:'Otro usuario está preparando este envío.'},409);
+      const expected=previous.proposal.plan.packages.flatMap(p=>p.items.map(i=>i.unit.id));
+      const actual=validateActualPackages(body.status==='DISPATCHED'?previous.actual_packages:body.actualPackages,expected);
+      if(body.status==='CONFIRMED'&&actual.some(p=>!p.measured))return jsonResponse({error:'Confirma el peso y las medidas reales de todos los paquetes.'},400);
+      const now=new Date().toISOString();
+      let costUpdate={};
+      if(body.actualCost!==undefined){
+        if(!['CONFIRMED','DISPATCHED'].includes(body.status))return jsonResponse({error:'Confirma el embalaje para guardar el costo.'},400);
+        if(previous.cost_currency!=='MXN')return jsonResponse({error:'Actualiza el envío para registrar el costo en MXN.'},409);
+        let amount;try{amount=normalizeShippingCost(body.actualCost);}catch(error){return jsonResponse({error:error instanceof Error?error.message:'Costo inválido.'},400);}
+        costUpdate={actual_shipping_cost:amount,actual_cost_confirmed_at:now,actual_cost_confirmed_by:user.id,actual_cost_confirmed_email:user.email};
+      }
+      const {data,error}=await adminClient.from('shipping_preparations').update({...costUpdate,status:body.status,actual_packages:actual,
+        notes:typeof body.notes==='string'?body.notes.slice(0,5000):'',responsible_id:user.id,responsible_email:user.email,
+        updated_at:now,confirmed_at:body.status==='CONFIRMED'?now:previous.confirmed_at,
+        dispatched_at:body.status==='DISPATCHED'?now:previous.dispatched_at})
+        .eq('id',previous.id).eq('updated_at',body.updatedAt).select('*').maybeSingle();
+      if(error)throw error;if(!data)return jsonResponse({error:'El envío cambió. Actualiza la bandeja antes de guardar.'},409);
+      return jsonResponse({data:{preparation:data}});
+    }
+
     if (action === 'bootstrap') {
       stage = 'LOAD_FEDEX_CONFIG';
       const [settings, packageTypes] = await Promise.all([getCarrierSettings(adminClient), getPackageTypes(adminClient, access.isAdmin)]);
@@ -254,6 +413,24 @@ Deno.serve(async (req) => {
           packageTypes,
         },
       });
+    }
+
+    if (action === 'savePackingEngine') {
+      if (!access.isAdmin) return jsonResponse({ error: 'Solo administradores pueden cambiar el motor de embalaje.' }, 403);
+      if (!isPackingEngine(body.engine)) return jsonResponse({ error: 'Motor de embalaje no válido.' }, 400);
+      const current = await getCarrierSettings(adminClient);
+      if (!current) return jsonResponse({ error: 'Guarda primero la configuración de FedEx.' }, 400);
+      const previous = current.packing_engine ?? DEFAULT_PACKING_ENGINE;
+      if (previous === body.engine) return jsonResponse({ data: { config: publicConfig(current) } });
+      const { data, error } = await adminClient.from('shipping_carrier_settings')
+        .update({ packing_engine: body.engine, updated_by: user.id, updated_at: new Date().toISOString() })
+        .eq('id', current.id).eq('updated_at', current.updated_at).select('*').maybeSingle();
+      if (error) throw error;
+      if (!data) return jsonResponse({ error: 'La configuración cambió. Actualiza antes de guardar.' }, 409);
+      await audit(adminClient, { actorId: user.id, actorEmail: user.email,
+        action: 'shipping.packing_engine.updated', entityType: 'shipping_carrier_settings',
+        entityId: current.id, previousValue: { packing_engine: previous }, newValue: { packing_engine: body.engine } });
+      return jsonResponse({ data: { config: publicConfig(data as CarrierSettings) } });
     }
 
     if (action === 'deletePackageType') {
@@ -464,14 +641,9 @@ Deno.serve(async (req) => {
 async function getShippingAccess(
   adminClient: SupabaseClient,
   userId: string,
-  email?: string | null,
-  appMetadata?: unknown,
+  _email?: string | null,
+  _appMetadata?: unknown,
 ): Promise<Access> {
-  const metadata = isRecord(appMetadata) ? appMetadata : {};
-  const metadataRole = readText(metadata.role)?.toLowerCase();
-  const metadataUserType = readText(metadata.user_type)?.toLowerCase();
-  const metadataIsAdmin = metadataRole === 'owner' || metadataRole === 'manager' || metadataUserType === 'owner';
-
   const { data: permissionByUserId, error: permissionError } = await adminClient
     .from('admin_module_permissions')
     .select('id, user_id, email, role, user_type, is_active')
@@ -479,22 +651,7 @@ async function getShippingAccess(
     .maybeSingle();
   if (permissionError) throw permissionError;
 
-  // Older permission rows may belong to a previous auth UUID. Resolve those
-  // records by the verified Supabase email before denying module access.
-  let permission = permissionByUserId;
-  if (!permission && email?.trim()) {
-    const { data: permissionByEmail, error: emailPermissionError } = await adminClient
-      .from('admin_module_permissions')
-      .select('id, user_id, email, role, user_type, is_active')
-      .ilike('email', email.trim())
-      .maybeSingle();
-    if (emailPermissionError) throw emailPermissionError;
-    permission = permissionByEmail;
-  }
-
-  if (!permission && metadataIsAdmin) {
-    return { canAccess: true, isAdmin: true, viewAll: true };
-  }
+  const permission = permissionByUserId;
 
   if (!permission || permission.is_active === false) {
     return { canAccess: false, isAdmin: false, viewAll: false };
@@ -508,13 +665,11 @@ async function getShippingAccess(
     .maybeSingle();
   if (itemError) throw itemError;
 
-  const isAdmin =
-    metadataIsAdmin ||
-    permission.role === 'owner' ||
-    permission.role === 'manager' ||
-    permission.user_type === 'owner';
+  const roleCapabilities=shippingRoleCapabilities(permission.role,permission.role==='owner'||permission.role==='manager');
+  const {isAdmin}=roleCapabilities;
   const actions = isRecord(item?.actions) ? item?.actions : {};
   return {
+    ...roleCapabilities,
     canAccess: isAdmin || Boolean(item?.can_access),
     isAdmin,
     viewAll: isAdmin || actions.view_all === true || actions.viewAll === true,
@@ -868,8 +1023,9 @@ async function saveProductDimension(
   return data;
 }
 
-async function createQuote(adminClient: SupabaseClient, body: Record<string, unknown>, userId: string, userEmail: string | null) {
+async function createQuote(adminClient: SupabaseClient, body: Record<string, unknown>, userId: string, userEmail: string | null, persist = false) {
   const settings = await requireConfiguredSettings(adminClient);
+  const engine = isPackingEngine(settings.packing_engine) ? settings.packing_engine : DEFAULT_PACKING_ENGINE;
   const insurance = parseFedexInsuranceRequest(body);
   let diagnosticStage: DiagnosticStage = 'DECRYPT_CREDENTIALS';
   let validatedPlan: PackingPlan | null = null;
@@ -884,8 +1040,11 @@ async function createQuote(adminClient: SupabaseClient, body: Record<string, unk
     if (request.version !== 1 || !Array.isArray(request.lines) || request.lines.length > 2000 || request.lines.some(line => !isRecord(line))) {
       throw new ShippingError('La información del embalaje no es válida.', { status: 400, code: 'INVALID_PACKING' });
     }
+    if ((request.engine ?? DEFAULT_PACKING_ENGINE) !== engine) {
+      throw new ShippingError('El motor de embalaje cambió. Actualiza la distribución antes de cotizar.', { status: 409, code: 'PACKING_ENGINE_CHANGED' });
+    }
     try {
-      const prepared = preparePackingQuote(request, await getPackageTypes(adminClient, false), calculateFinalPaddingVolumetricWeight(settings) * FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG);
+      const prepared = preparePackingQuote({ ...request, engine }, await getPackageTypes(adminClient, false), calculateFinalPaddingVolumetricWeight(settings) * FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG);
       validatedPlan = prepared.plan;
       packages = preparePackages(prepared.packages, 'GROSS_PACKAGE').map((pkg, index) => {
         const packed = validatedPlan!.packages[index];
@@ -899,6 +1058,10 @@ async function createQuote(adminClient: SupabaseClient, body: Record<string, unk
       });
     }
   } else {
+    // Physical warehouse recotizations use the measured packages, not a new plan.
+    if (!persist && engine !== DEFAULT_PACKING_ENGINE) {
+      throw new ShippingError('El motor de embalaje cambió. Actualiza la aplicación antes de cotizar.', { status: 409, code: 'PACKING_ENGINE_CHANGED' });
+    }
     // Compatibility for clients already open while the new frontend is deployed.
     // Legacy clients already send their final external dimensions.
     packages = preparePackages(body.packages, settings.weight_input_mode);
@@ -915,7 +1078,7 @@ async function createQuote(adminClient: SupabaseClient, body: Record<string, unk
   if (!packages.length) throw new Error('Agrega al menos un paquete válido.');
 
   const fedexConfig = await decryptFedexConfig(settings);
-  const quoteNumber = await nextQuoteNumber(adminClient);
+  const quoteNumber = persist ? await nextQuoteNumber(adminClient) : 'PREV-'+crypto.randomUUID().slice(0,8).toUpperCase();
   const totals = summarizePreparedPackages(packages);
 
   try {
@@ -958,6 +1121,7 @@ async function createQuote(adminClient: SupabaseClient, body: Record<string, unk
         const bestRate = fallbackRates.slice().sort((left, right) => left.totalAmount - right.totalAmount)[0];
         diagnosticStage = 'SAVE_QUOTE';
         return insertQuote(adminClient, {
+      persist,
           quoteNumber,
           userId,
           userEmail,
@@ -982,6 +1146,7 @@ async function createQuote(adminClient: SupabaseClient, body: Record<string, unk
     const bestRate = rates.slice().sort((left, right) => left.totalAmount - right.totalAmount)[0];
     diagnosticStage = 'SAVE_QUOTE';
     const quote = await insertQuote(adminClient, {
+      persist,
       quoteNumber,
       userId,
       userEmail,
@@ -1008,6 +1173,7 @@ async function createQuote(adminClient: SupabaseClient, body: Record<string, unk
     normalizedError.diagnosticStage ??= diagnosticStage;
     normalizedError.environment = settings.environment;
     await insertQuote(adminClient, {
+      persist,
       quoteNumber,
       userId,
       userEmail,
@@ -1284,7 +1450,11 @@ async function lookupOdooOrder(adminClient: SupabaseClient, body: Record<string,
     const volumeWeightKg = firstNumber(product.volume, template.volume);
     const isConsumable = isConsumableProduct(productType, productCategory);
     const saleOk = firstBoolean(product.sale_ok, template.sale_ok) === true;
-    const exclusionReason = !isConsumable
+    const logisticsMetadata = matchedDimension ? normalizeLogisticsMetadata(dimension.logistics_metadata, normalizeCatalogValues(dimension)) : null;
+    const commercialUnit = logisticsMetadata?.commercial_unit ?? many2oneLabel(line.product_uom);
+    const exclusionReason = isServicePackingLine({ uom: commercialUnit, logisticsMetadata })
+      ? 'No entra en envío: la unidad comercial es Servicio.'
+      : !isConsumable
       ? 'No entra en envío: el tipo de producto no es Consumible.'
       : !saleOk
         ? 'No entra en envío: el producto no tiene marcada la opción Se puede vender.'
@@ -1318,7 +1488,7 @@ async function lookupOdooOrder(adminClient: SupabaseClient, body: Record<string,
       productName,
       description: readText(line.name) ?? '',
       quantity: num(line.product_uom_qty),
-      uom: many2oneLabel(line.product_uom),
+      uom: commercialUnit,
       priceUnit: num(line.price_unit),
       lengthCm: lengthCm ?? null,
       widthCm: widthCm ?? null,
@@ -1332,7 +1502,7 @@ async function lookupOdooOrder(adminClient: SupabaseClient, body: Record<string,
       exclusionReason,
       logisticsSource,
       physicalProductId: readText(dimension.id),
-      logisticsMetadata: matchedDimension ? normalizeLogisticsMetadata(dimension.logistics_metadata, normalizeCatalogValues(dimension)) : null,
+      logisticsMetadata,
       canRotate: dimension.can_rotate !== false,
       canStack: dimension.stackable !== false,
       shipAlone: dimension.requires_individual_package === true,
@@ -2115,6 +2285,7 @@ function sum(values: number[]) {
 async function insertQuote(
   adminClient: SupabaseClient,
   input: {
+    persist?: boolean;
     quoteNumber: string;
     userId: string;
     userEmail: string | null;
@@ -2141,6 +2312,75 @@ async function insertQuote(
     selectedPackingPlan?: Record<string, unknown> | null;
   },
 ) {
+  if (!input.persist) {
+    const now=new Date().toISOString(); const quoteId=crypto.randomUUID();
+    const quote={id:quoteId,created_at:now,updated_at:now,
+      quote_number: input.quoteNumber,
+      user_id: input.userId,
+      user_email: input.userEmail,
+      carrier: 'FEDEX',
+      environment: input.settings.environment,
+      status: input.status,
+      calculation_method: 'MULTI_PACKAGE_RATE',
+      origin: input.origin,
+      destination: input.destination,
+      requested_ship_date: input.requestedShipDate,
+      package_count: input.packages.length,
+      total_content_weight: input.totals.contentWeight,
+      total_billable_weight: input.totals.billableWeight,
+      weight_unit: 'KG',
+      best_total_amount: input.bestRate?.totalAmount ?? null,
+      best_currency: input.bestRate?.currency ?? null,
+      best_service_code: input.bestRate?.serviceCode ?? null,
+      best_service_name: input.bestRate?.serviceName ?? null,
+      best_delivery_label: input.bestRate?.deliveryLabel ?? null,
+      error_message: input.errorMessage,
+      technical_error: input.technicalError,
+      diagnostic_stage: input.diagnosticStage ?? null,
+      provider_status: input.providerStatus ?? null,
+      provider_code: input.providerCode ?? null,
+      provider_message: input.providerMessage ?? null,
+      provider_transaction_id: input.providerTransactionId ?? null,
+      provider_endpoint: input.providerEndpoint ?? null,
+      retryable: input.retryable ?? false,
+      odoo_order_name: input.odooOrderName ?? null,
+      odoo_order_id: input.odooOrderId ?? null,
+      selected_packing_plan: input.selectedPackingPlan ?? null,
+      packing_source: input.selectedPackingPlan ? 'ODOO_PACKING_ENGINE' : 'MANUAL',};
+    const packages=input.packages.map(item=>({id:crypto.randomUUID(),created_at:now,
+        quote_id: quoteId,
+        package_type_id: item.packageTypeId,
+        package_snapshot: packageSnapshot(item.packageType),
+        package_index: item.packageIndex,
+        content_weight: item.contentWeight,
+        tare_weight: item.tareWeight,
+        billable_weight: item.billableWeight,
+        weight_unit: item.packageType.weight_unit,
+        length: item.packageType.external_length ?? item.packageType.length,
+        width: item.packageType.external_width ?? item.packageType.width,
+        height: item.packageType.external_height ?? item.packageType.height,
+        dimension_unit: item.packageType.dimension_unit,}));
+    const rates=input.rates.map(rate=>({id:crypto.randomUUID(),created_at:now,
+            quote_id: quoteId,
+            carrier: rate.carrier,
+            service_code: rate.serviceCode,
+            service_name: rate.serviceName,
+            currency: rate.currency,
+            base_amount: rate.baseAmount,
+            discount_amount: rate.discountAmount,
+            surcharge_amount: rate.surchargeAmount,
+            tax_amount: rate.taxAmount,
+            total_amount: rate.totalAmount,
+            transit_days: rate.transitDays,
+            estimated_delivery_date: rate.estimatedDeliveryDate,
+            delivery_timestamp: rate.deliveryTimestamp,
+            delivery_label: rate.deliveryLabel,
+            rate_type: rate.rateType,
+            raw_summary: rate.rawSummary,}));
+    const best=rates.slice().sort((a,b)=>a.total_amount-b.total_amount)[0];
+    const snapshot={...quote,best_rate_id:best?.id??null,packages,rates};
+    return {...snapshot,submission_token:input.status==='SUCCESS'?await signShippingDraft(snapshot,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??''):null};
+  }
   const { data: quote, error: quoteError } = await adminClient
     .from('shipping_quotes')
     .insert({
@@ -2240,27 +2480,12 @@ async function insertQuote(
 }
 
 async function listQuotes(adminClient: SupabaseClient, body: Record<string, unknown>, userId: string, access: Access) {
-  const pageSize = clamp(Number(body.pageSize) || 20, 5, 50);
-  const page = Math.max(1, Number(body.page) || 1);
-  const from = (page - 1) * pageSize;
-  const to = from + pageSize - 1;
-  const requestedAll = body.scope === 'all';
-  let query = adminClient
-    .from('shipping_quotes')
-    .select('*', { count: 'exact' })
-    .order('created_at', { ascending: false })
-    .range(from, to);
-
-  if (!access.viewAll || !requestedAll) query = query.eq('user_id', userId);
-  if (body.status === 'SUCCESS' || body.status === 'ERROR') query = query.eq('status', body.status);
-  const search = readText(body.search);
-  if (search) query = query.or(`quote_number.ilike.%${escapeLike(search)}%,user_email.ilike.%${escapeLike(search)}%,best_service_name.ilike.%${escapeLike(search)}%`);
-  if (readText(body.dateFrom)) query = query.gte('created_at', `${readText(body.dateFrom)}T00:00:00`);
-  if (readText(body.dateTo)) query = query.lte('created_at', `${readText(body.dateTo)}T23:59:59`);
-
-  const { data, error, count } = await query;
-  if (error) throw error;
-  return { rows: data ?? [], total: count ?? 0 };
+  const pageSize=clamp(Number(body.pageSize)||20,5,50),page=Math.max(1,Number(body.page)||1);
+  const {data,error}=await adminClient.rpc('shipping_submitted_quote_history',{
+    p_user_id:userId,p_all:access.viewAll&&body.scope==='all',p_search:readText(body.search)??'',
+    p_date_from:readText(body.dateFrom)||null,p_date_to:readText(body.dateTo)||null,p_page:page,p_page_size:pageSize,
+  });
+  if(error)throw error;return data;
 }
 
 async function getQuoteDetail(adminClient: SupabaseClient, id: string, userId: string, access: Access) {
@@ -2294,6 +2519,7 @@ function publicConfig(settings: CarrierSettings) {
   return {
     id: settings.id,
     carrier: settings.carrier,
+    packing_engine: isPackingEngine(settings.packing_engine) ? settings.packing_engine : DEFAULT_PACKING_ENGINE,
     environment: settings.environment,
     is_active: settings.is_active,
     fedex_base_url: settings.fedex_base_url,

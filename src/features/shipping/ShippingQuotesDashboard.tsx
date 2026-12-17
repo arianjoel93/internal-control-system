@@ -52,7 +52,7 @@ import {
   preparePackages,
   summarizePackages,
 } from './shippingQuoteMath';
-import { applyHeightCuts, mapPackingToShipment,
+import { applyHeightCuts, mapPackingToShipment, DEFAULT_PACKING_ENGINE,
   type PackingStrategy, type PackingAssignment } from '../../../supabase/functions/_shared/shipping-packing';
 import { FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG } from './packingConstants';
 import { ShippingProductInputs, ShippingPackingWorkspace, PhysicalRulesFields } from './ShippingPackingWorkspace';
@@ -236,7 +236,12 @@ function NewShippingQuoteSection({
   const [orderResult, setOrderResult] = useState<ShippingOrderLookupResult | null>(null);
   const [lineOverrides, setLineOverrides] = useState<Record<number, TemporaryLogisticsOverride>>({});
   const [packageMessage, setPackageMessage] = useState<string | null>(null);
-  const [packingStrategy, setPackingStrategy] = useState<PackingStrategy>('MIN_PACKAGES');
+  const engine = config?.packing_engine ?? DEFAULT_PACKING_ENGINE;
+  const queryClient = useQueryClient();
+  const [packingStrategy, setPackingStrategy] = useState<PackingStrategy>(() => engine === 'SOL_1_1' ? 'BALANCED' : 'MIN_PACKAGES');
+  useEffect(() => {
+    setPackingStrategy(engine === 'SOL_1_1' ? 'BALANCED' : 'MIN_PACKAGES');
+  }, [engine]);
   const [packingEdits, setPackingEdits] = useState<{ key: string; assignments: PackingAssignment[] } | null>(null);
   const [quote, setQuote] = useState<ShippingQuoteDetail | null>(null);
   const [quotedInputKey, setQuotedInputKey] = useState<string | null>(null);
@@ -254,12 +259,12 @@ function NewShippingQuoteSection({
   const shippableOrderLines = useMemo(() => effectiveOrderLines.filter(line => line.isEligibleForShipping), [effectiveOrderLines]);
   const excludedOrderLines = effectiveOrderLines.filter((line) => !line.isEligibleForShipping);
   const orderLinesWithMissingData = shippableOrderLines.filter((line) => line.missingFields.length);
-  const packingKey = packingInputKey(shippableOrderLines, packageTypes, packingStrategy);
+  const packingKey = packingInputKey(shippableOrderLines, packageTypes, packingStrategy, engine);
   const [heightCutEdits,setHeightCutEdits] = useState<{key:string; disabled:string[]}|null>(null);
   const disabledHeightCuts = heightCutEdits?.key===packingKey ? heightCutEdits.disabled : [];
   const manualAssignments = packingEdits?.key === packingKey ? packingEdits.assignments : undefined;
-  const packing = useMemo(() => buildPackingPreview(shippableOrderLines, packageTypes, packingStrategy, manualAssignments),
-    [shippableOrderLines, packageTypes, packingStrategy, manualAssignments]);
+  const packing = useMemo(() => buildPackingPreview(shippableOrderLines, packageTypes, packingStrategy, manualAssignments, engine),
+    [shippableOrderLines, packageTypes, packingStrategy, manualAssignments, engine]);
   const quotePlan = packing.plan ? applyHeightCuts(packing.plan,disabledHeightCuts) : null;
   const packages = quotePlan?.status === 'READY_FOR_QUOTE'
     ? mapPackingToShipment(quotePlan!, finalPackagingAdjustment.extraVolumetricWeightKg * FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG) : [];
@@ -313,6 +318,7 @@ function NewShippingQuoteSection({
         packages,
         packingRequest: {
           version: 1,
+          engine,
           strategy: packingStrategy,
           lines: shippableOrderLines,
           assignments: packing.assignments,
@@ -326,6 +332,12 @@ function NewShippingQuoteSection({
       setQuote(nextQuote);
       setQuotedInputKey(inputKey);
       onQuoted();
+    },
+    onError: (error) => {
+      if (error.message.includes('El motor de embalaje cambió')) {
+        void queryClient.invalidateQueries({ queryKey: ['shipping-quotes-bootstrap'] });
+        setQuoteStep('packing');
+      }
     },
     onSettled: () => { quoteRequestRef.current = null; },
   });
@@ -469,7 +481,7 @@ function NewShippingQuoteSection({
       <article className="panel shipping-wizard-packing" id="shipping-step-panel-packing" role="tabpanel" aria-labelledby="shipping-step-packing" hidden={quoteStep!=='packing'}>
           {packing.error ? <p role="alert" className="form-error">{packing.error}</p> : null}
           {orderResult && packing.plan ? <ShippingPackingWorkspace plan={packing.plan} disabledHeightCuts={disabledHeightCuts} onHeightCut={(id,enabled)=>{setHeightCutEdits({key:packingKey,disabled:enabled?disabledHeightCuts.filter(v=>v!==id):[...disabledHeightCuts,id]});setQuote(null);}} lines={shippableOrderLines}
-            assignments={packing.assignments} packageTypes={packageTypes} strategy={packingStrategy}
+            assignments={packing.assignments} packageTypes={packageTypes} strategy={packingStrategy} engine={engine}
             onStrategy={s => {setPackingStrategy(s);setPackingEdits(null);setQuote(null);}}
             onAssignments={assignments => {setPackingEdits({key:packingKey,assignments});setQuote(null);}}
             onRecalculate={() => {setPackingEdits(null);setQuote(null);}} /> : <p>Busca una orden para preparar su distribución.</p>}
@@ -882,7 +894,7 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
           </div>
         </form>
       </article>
-      ) : settingsTab === 'packaging' ? <ShippingPackagingSettings packageTypes={bootstrap.packageTypes} /> : (
+      ) : settingsTab === 'packaging' ? <ShippingPackagingSettings packageTypes={bootstrap.packageTypes} config={bootstrap.config} /> : (
         <article className="panel shipping-products-database-panel">
           <div className="panel-header">
             <div>
@@ -1637,3 +1649,4 @@ function round(value: number, decimals: number) {
   const factor = 10 ** decimals;
   return Math.round((value + Number.EPSILON) * factor) / factor;
 }
+

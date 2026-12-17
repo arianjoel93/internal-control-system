@@ -1,5 +1,13 @@
 // Pure packing domain shared by the browser and the shipping Edge Function.
 export type PackingStrategy = 'BALANCED' | 'MIN_PACKAGES' | 'COMPACT' | 'CONSERVATIVE';
+export type PackingEngine = 'LUNA_1_0' | 'SOL_1_1';
+export const DEFAULT_PACKING_ENGINE: PackingEngine = 'LUNA_1_0';
+export const PACKING_ENGINE_LABELS: Record<PackingEngine, string> = {
+  LUNA_1_0: 'Motor 1.0 Luna', SOL_1_1: 'Motor 1.1 Sol',
+};
+export function isPackingEngine(value: unknown): value is PackingEngine {
+  return value === 'LUNA_1_0' || value === 'SOL_1_1';
+}
 export const FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG = 5000;
 export const PACKING_EPSILON = 0.001;
 export type PackingOptimizationOptions = {
@@ -30,6 +38,10 @@ export type PhysicalUnit = ProductRules & {
   prepacked?: boolean;
   presentationQuantity?: number;
 };
+export function isServicePackingLine(line: Pick<PackingLine, 'uom' | 'logisticsMetadata'>): boolean {
+  return [line.uom, line.logisticsMetadata?.commercial_unit].some(value =>
+    /^(servicio|servicios|service|services)$/i.test((value ?? '').trim()));
+}
 export type PackagingRow = {
   id: string; name: string; internal_code: string; is_active: boolean; sort_order: number;
   length: number | null; width: number | null; height: number | null;
@@ -53,9 +65,9 @@ export type PackingPackage = {
 };
 export type UnpackedItem = { unit: PhysicalUnit; reason: string; code: 'OVERSIZE' | 'UNASSIGNED'; evaluatedPackaging?: Array<{ id: string; name: string; reason: string }> };
 export type PackingAssignment = { id: string; packagingTypeId: string | null; unitIds: string[]; ownPackageConfirmed?: boolean };
-export type PackingRequest = { version: 1; strategy: PackingStrategy; lines: PackingLine[]; assignments: PackingAssignment[]; disabledHeightCuts?: string[] };
+export type PackingRequest = { version: 1; engine?: PackingEngine; strategy: PackingStrategy; lines: PackingLine[]; assignments: PackingAssignment[]; disabledHeightCuts?: string[] };
 export type PackingPlan = {
-  version: 1; strategy: PackingStrategy; packages: PackingPackage[]; unpackedItems: UnpackedItem[];
+  version: 1; engine?: PackingEngine; strategy: PackingStrategy; packages: PackingPackage[]; unpackedItems: UnpackedItem[];
   warnings: string[]; errors: string[]; missingLines: Array<{ lineId: number; name: string; quantity: number; reason: string }>;
   status: 'PENDING_DATA' | 'PARTIALLY_PACKED' | 'INVALID_PACKING' | 'READY_FOR_QUOTE';
   metrics: { articleCount: number; packageCount: number; netWeight: number; grossWeight: number;
@@ -89,10 +101,11 @@ export function resolveShippingQuantity(line: Pick<PackingLine, 'quantity' | 'sk
   const pieces = /^(UNIDAD|UNIDADES|UNIT|UNITS|PIEZA|PIEZAS|PZA|PZAS|UD|UDS)$/.test(uom);
   const rolls = /^(ROLLO|ROLLOS|ROLL|ROLLS)$/.test(uom);
   const boxes = /^(CAJA|CAJAS|BOX|BOXES)$/.test(uom);
-  const thermalBox = (/^\d{6}PT\d{2}/.test(sku) || /PAPEL\s+TICKET/.test(text)) && /CAJA\s*\/\s*\d+\s*ROLLOS?\b/.test(text);
+  const thermalBox = (/^\d{6}PT\d{2}/.test(sku) || /PAPEL\s+TICKET/.test(text)) && /CAJA\s*(?:\/|C\s*\/)\s*\d+\s*(?:ROLLOS?|ROLL|PZAS?|PIEZAS?)\b/.test(text);
   const label = /^\d{6}(?:TD|TT|BM|BB|BD|PL|NY|TV|SG|DG|BT)\d{2}/.test(sku);
   const equipment = /^equipos$/i.test(line.logisticsMetadata?.source_sheet?.trim() ?? '') || /^(?:IMPRESORA|BASCULA|ESCANER|SCANNER|LECTOR)\b/.test(text);
   const result: ShippingQuantity = { physicalQuantity: null, physicalUnit: thermalBox ? 'CAJA' : label || rolls || thousands || (pieces && line.logisticsMetadata?.physical_unit === 'ROLLO') ? 'ROLLO' : 'PIEZA', commercialUnitsPerPhysicalUnit: 1, prepacked: thermalBox || boxes || equipment || line.logisticsMetadata?.original_package === true, error: null };
+  if (isServicePackingLine(line)) return { ...result, physicalQuantity: 0 };
   const fail = (error: string) => ({ ...result, error });
   if (!positive(line.quantity)) return fail('La cantidad comercial debe ser mayor a cero.');
   if (thermalBox && !boxes && !pieces) return fail('Confirma la unidad de Odoo: este térmico se despacha por caja cerrada.');
@@ -144,6 +157,7 @@ export function normalizePackaging(row: PackagingRow): PackingBox | null {
 export function sumProductVolumetricWeight(lines: PackingLine[]) {
   let total = 0, missingLines = 0;
   for (const line of lines) {
+    if (isServicePackingLine(line)) continue;
     const quantity = resolveShippingQuantity(line);
     const presentation = quantity.physicalUnit === 'CAJA' && line.logisticsMetadata?.physical_unit === 'ROLLO'
       ? line.logisticsMetadata.standard_presentation : null;
@@ -158,6 +172,7 @@ export function sumProductVolumetricWeight(lines: PackingLine[]) {
 }
 
 export function normalizePackingLines(lines: PackingLine[], log?: PackingLog) {
+  lines = lines.filter(line => !isServicePackingLine(line));
   const units: PhysicalUnit[] = [];
   const missingLines: PackingPlan['missingLines'] = [];
   const seen = new Set<number>();
@@ -289,18 +304,19 @@ function place(pkg: OpenBox, p: Placement) {
   pkg.spaces = unique.filter((s,i)=>!unique.some((other,j)=>i!==j&&contains(other,s)))
     .sort((a,b)=>a.z-b.z || volume(a)-volume(b) || a.y-b.y || a.x-b.x).slice(0,160);
 }
-function standaloneEquipment(pkg: OpenBox) {
+function standalonePrepacked(pkg: OpenBox) {
   const unit = pkg.placements.length === 1 ? pkg.placements[0].unit : undefined;
-  return unit?.prepacked && unit.physicalUnit === 'PIEZA' ? unit : undefined;
+  return unit?.prepacked ? unit : undefined;
 }
 function packed(pkg: OpenBox, id: string, own = false, volumetricDivisor = FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG): PackingPackage {
-  const equipment = !own ? standaloneEquipment(pkg) : undefined;
+  const equipment = !own ? standalonePrepacked(pkg) : undefined;
   if (equipment) {
-    const ownBox = openBox({ id, name: 'Caja propia del equipo', internal: equipment.dimensions, external: equipment.dimensions,
+    const name = equipment.presentationQuantity ? 'Presentación cerrada del proveedor' : equipment.physicalUnit === 'CAJA' ? 'Caja con dimensiones propias' : 'Caja propia del equipo';
+    const ownBox = openBox({ id, name, internal: equipment.dimensions, external: equipment.dimensions,
       tareKg: 0, maxWeightKg: Math.max(equipment.weightKg,.001), maxUtilization: 100, cost: 0, priority: 0 });
     place(ownBox,{ unit:equipment,position:{x:0,y:0,z:0},orientation:equipment.dimensions });
     const result=packed(ownBox,id,true,volumetricDivisor);
-    result.explanation='Este paquete contiene un solo equipo embalado. Se utilizan las dimensiones exteriores y el peso bruto de su caja propia, sin caja ni tara adicionales.';
+    result.explanation='Este paquete contiene una sola unidad ya embalada. Se utilizan las dimensiones exteriores y el peso bruto de su caja propia, sin caja ni tara adicionales.';
     return result;
   }
   const utilization = pkg.used/volume(pkg.box.internal)*100;
@@ -335,8 +351,8 @@ function finish(strategy: PackingStrategy, units: PhysicalUnit[], packages: Pack
       volumetricWeight:round(volumetricWeight),billableWeight:round(billableWeight),totalUsedVolume:round(totalUsedVolume),totalAvailableVolume:round(totalAvailableVolume),wastedVolume:round(wastedVolume)} };
 }
 
-function generateHeuristicPlan(units: PhysicalUnit[], boxes: PackingBox[], missingLines: PackingPlan['missingLines'], strategy: PackingStrategy, log: PackingLog | undefined, volumetricDivisor: number): PackingPlan {
-  const opened:OpenBox[]=[]; const unpacked:UnpackedItem[]=[]; const sorted=ordered(units);
+function generateHeuristicPlan(units: PhysicalUnit[], boxes: PackingBox[], missingLines: PackingPlan['missingLines'], strategy: PackingStrategy, log: PackingLog | undefined, volumetricDivisor: number, sortUnits = ordered, solTrial = false): PackingPlan {
+  const opened:OpenBox[]=[]; const unpacked:UnpackedItem[]=[]; const sorted=sortUnits(units);
   const assigned = new Set<string>();
   for(let index=0;index<sorted.length;index++) {
     const unit=sorted[index];
@@ -362,7 +378,7 @@ function generateHeuristicPlan(units: PhysicalUnit[], boxes: PackingBox[], missi
       const billableWeight=Math.max(pkg.weight+box.tareKg,volume(box.external)/volumetricDivisor);
       const remainingCount=sorted.length-assigned.size;
       const estimatedPackages=Math.ceil(remainingCount/Math.max(count,1));
-      const score=strategy==='MIN_PACKAGES'?0:strategy==='COMPACT'?volume(box.external)+box.cost*10:
+      const score=strategy==='MIN_PACKAGES'?0:strategy==='COMPACT'?(solTrial ? volume(box.external)/count : volume(box.external))+box.cost*10:
         volume(box.external)/count+(waste+capacityWaste)*100+box.cost*10+5000/count;
       return [{box,pkg,score,count,billableWeight,estimatedPackages,packageVolume:volume(box.external),boxCost:Math.max(0,box.cost)}];
     }).sort((a,b)=>{
@@ -388,7 +404,7 @@ function generateHeuristicPlan(units: PhysicalUnit[], boxes: PackingBox[], missi
     for(const box of boxes){
       if(volume(box.external)>=volume(p.box.external)-EPS)continue;
       const probe=openBox(box);
-      for(const item of ordered(original.placements.map(item=>item.unit))){
+      for(const item of sortUnits(original.placements.map(item=>item.unit))){
         const placement=findPlacement(probe,item,strategy);if(!placement)break;place(probe,placement);
       }
       if(probe.placements.length===original.placements.length){probe.explanation='Caja ajustada al contenido después de llenar y consolidar el paquete.';p=probe;}
@@ -469,7 +485,7 @@ function generateExactPlan(units: PhysicalUnit[], boxes: PackingBox[], missingLi
       truncated = true;
       return;
     }
-    const currentVolumetricWeight = packages.reduce((sum, pkg) => sum + volume(standaloneEquipment(pkg)?.dimensions ?? pkg.box.external) / volumetricDivisor, 0);
+    const currentVolumetricWeight = packages.reduce((sum, pkg) => sum + volume(standalonePrepacked(pkg)?.dimensions ?? pkg.box.external) / volumetricDivisor, 0);
     if (best && strategy === 'MIN_PACKAGES' && packages.length > best.metrics.packageCount) return;
     if (best && strategy === 'COMPACT' && (currentVolumetricWeight > best.metrics.volumetricWeight + PACKING_EPSILON
       || Math.abs(currentVolumetricWeight - best.metrics.volumetricWeight) <= PACKING_EPSILON
@@ -585,6 +601,180 @@ export function generatePackingPlan(lines: PackingLine[], rows: PackagingRow[], 
     }
   }
   return result;
+}
+
+// Sol uses the same physical constraints as Luna, but compares completed shipment
+// plans instead of committing to one ordering. It is bounded, deterministic and
+// deliberately does not claim global optimality or a live FedEx price.
+function solOrder(mode: 'volume'|'weight'|'footprint') {
+  const measure = (unit: PhysicalUnit) => mode === 'weight' ? unit.weightKg :
+    mode === 'footprint' ? Math.max(unit.dimensions.length*unit.dimensions.width,
+      unit.dimensions.length*unit.dimensions.height, unit.dimensions.width*unit.dimensions.height) :
+      volume(unit.dimensions);
+  return (units: PhysicalUnit[]) => ordered(units).sort((a,b) =>
+    Number(b.shipAlone || b.canCombine===false)-Number(a.shipAlone || a.canCombine===false) ||
+    measure(b)-measure(a) || volume(b.dimensions)-volume(a.dimensions) ||
+    b.weightKg-a.weightKg || a.id.localeCompare(b.id));
+}
+function solOwnPackage(unit: PhysicalUnit, id: string) {
+  const dimensions = unit.prepacked ? unit.dimensions : orientations({...unit,canRotate:false})[0];
+  const own = openBox({id, name: unit.presentationQuantity ? 'Presentación cerrada del proveedor' : unit.prepacked ? 'Caja con dimensiones propias' : 'Paquete individual confirmado',
+    internal:dimensions, external:dimensions, tareKg:0,
+    maxWeightKg:Math.max(unit.weightKg,.001),maxUtilization:100,cost:0,priority:0});
+  place(own,{unit,position:{x:0,y:0,z:0},orientation:dimensions});
+  return packed(own,id,true);
+}
+
+// Rebuild group placements using their transmitted order; no automatic
+// redistribution is allowed to change the selected candidate on the server.
+// For an explicit manual edit, the existing validator can complete/rebalance
+// a draft, then the normalized assignments are checked again.
+function validateSolGroups(lines: PackingLine[], rows: PackagingRow[], assignments: PackingAssignment[], strategy: PackingStrategy): PackingPlan {
+  if (!STRATEGIES.includes(strategy)) throw new Error('Estrategia de embalaje no válida.');
+  const {units,missingLines}=normalizePackingLines(lines);
+  const byId=new Map(units.map(unit=>[unit.id,unit]));
+  const boxes=new Map(rows.filter(r=>r.is_active).map(normalizePackaging)
+    .filter((b):b is PackingBox=>!!b).map(b=>[b.id,b]));
+  const seen=new Set<string>(), ids=new Set<string>();
+  const packages:PackingPackage[]=[], errors:string[]=[];
+  if(!Array.isArray(assignments)||assignments.length>MAX_PHYSICAL_UNITS) throw new Error('Distribución de paquetes no válida.');
+  for(const a of assignments){
+    if(!a||typeof a.id!=='string'||ids.has(a.id)||!Array.isArray(a.unitIds)||!a.unitIds.length||a.unitIds.length>MAX_PHYSICAL_UNITS){
+      errors.push('Paquete vacío, duplicado o no válido.');continue;
+    }
+    ids.add(a.id);
+    const requested:PhysicalUnit[]=[];
+    for(const id of a.unitIds){
+      const unit=byId.get(id);
+      if(!unit||seen.has(id)){errors.push('Unidad desconocida o duplicada en la distribución.');continue;}
+      seen.add(id);requested.push(unit);
+    }
+    if(!requested.length)continue;
+    if(!a.packagingTypeId){
+      if(!a.ownPackageConfirmed||requested.length!==1){errors.push('Confirma las dimensiones propias de un solo artículo.');continue;}
+      packages.push(solOwnPackage(requested[0],a.id));continue;
+    }
+    const box=boxes.get(a.packagingTypeId);
+    if(!box){errors.push('El embalaje seleccionado no está activo o no tiene datos completos.');continue;}
+    if(requested.length===1 && requested[0].prepacked){
+      packages.push(solOwnPackage(requested[0],a.id));continue;
+    }
+    const probe=openBox(box);
+    for(const unit of requested){
+      const p=findPlacement(probe,unit,strategy);
+      if(!p){errors.push('El producto '+unit.productName+' no cabe con el peso, protección y apoyo requeridos.');break;}
+      place(probe,p);
+    }
+    if(probe.placements.length===requested.length) packages.push(packed(probe,a.id));
+  }
+  const placed=new Set(packages.flatMap(p=>p.items.map(i=>i.unit.id)));
+  const unpacked:UnpackedItem[]=units.filter(u=>!placed.has(u.id)).map(unit=>({unit,code:'UNASSIGNED',reason:'Unidad pendiente de asignar a un paquete.'}));
+  return {...finish(strategy,units,packages,missingLines,unpacked,errors),engine:'SOL_1_1'};
+}
+export function validateVersionedPackingAssignments(lines: PackingLine[], rows: PackagingRow[], assignments: PackingAssignment[], strategy: PackingStrategy, engine: PackingEngine = DEFAULT_PACKING_ENGINE): PackingPlan {
+  if(engine==='LUNA_1_0')return validatePackingAssignments(lines,rows,assignments,strategy);
+  if(engine!=='SOL_1_1')throw new Error('Motor de embalaje no válido.');
+  const strict=validateSolGroups(lines,rows,assignments,strategy);
+  if(strict.status==='READY_FOR_QUOTE')return strict;
+  // Manual edits can still use the existing controlled completion behavior.
+  const completed=validatePackingAssignments(lines,rows,assignments,strategy);
+  if(completed.status==='READY_FOR_QUOTE'){
+    const normalized=validateSolGroups(lines,rows,assignmentsFromPlan(completed),strategy);
+    if(normalized.status==='READY_FOR_QUOTE')return normalized;
+  }
+  return strict;
+}
+function solScore(plan: PackingPlan, strategy: PackingStrategy) {
+  const effective=applyHeightCuts(plan);
+  const m=effective.metrics;
+  // Keep the strategy meanings; round dimensions to the real shipment units.
+  const billable=effective.packages.reduce((sum,p)=>sum+Math.max(p.totalWeight,
+    Math.ceil(p.externalDimensions.length)*Math.ceil(p.externalDimensions.width)*Math.ceil(p.externalDimensions.height)/5000),0);
+  const boxCost=effective.packages.reduce((sum,p)=>sum+p.packagingCost,0);
+  const core=strategy==='MIN_PACKAGES'||strategy==='CONSERVATIVE' ? [m.packageCount,billable,m.packagingVolume] :
+    strategy==='COMPACT' ? [m.packagingVolume,m.packageCount,billable] :
+    [billable+2*m.packageCount+.1*m.volumetricWeight,m.packageCount,billable,m.packagingVolume];
+  return [plan.status==='READY_FOR_QUOTE'?0:1,plan.errors.length,plan.missingLines.length,plan.unpackedItems.length,...core,boxCost,m.wastedVolume];
+}
+function solCompare(a:PackingPlan,b:PackingPlan,strategy:PackingStrategy){
+  const x=solScore(a,strategy),y=solScore(b,strategy);
+  for(let i=0;i<x.length;i++)if(Math.abs(x[i]-y[i])>PACKING_EPSILON)return x[i]-y[i];
+  return packingPlanStableKey(a).localeCompare(packingPlanStableKey(b));
+}
+export function generateSolPackingPlan(lines: PackingLine[], rows: PackagingRow[], strategy: PackingStrategy = 'BALANCED', log?: PackingLog): PackingPlan {
+  const luna=generatePackingPlan(lines,rows,strategy,log);
+  const {units,missingLines}=normalizePackingLines(lines);
+  // Avoid re-running normalization or expensive alternatives for missing data/empty orders.
+  if(!units.length||missingLines.length)return {...luna,engine:'SOL_1_1'};
+  const boxes=rows.filter(r=>r.is_active).map(normalizePackaging).filter((b):b is PackingBox=>!!b)
+    .sort((a,b)=>volume(a.external)-volume(b.external)||a.priority-b.priority||a.id.localeCompare(b.id));
+  let best={...luna,engine:'SOL_1_1' as const};
+  const evaluated=new Set<string>();
+  // Always canonicalize complete candidates before scoring and before sending to FedEx.
+  function consider(plan:PackingPlan){
+    if(plan.status!=='READY_FOR_QUOTE')return;
+    const assigned=assignmentsFromPlan(plan);
+    const key=JSON.stringify(assigned.map(a=>[a.packagingTypeId,a.unitIds]));
+    if(evaluated.has(key))return;evaluated.add(key);
+    const canonical=validateSolGroups(lines,rows,assigned,strategy);
+    if(canonical.status==='READY_FOR_QUOTE' && (best.status!=='READY_FOR_QUOTE'||solCompare(canonical,best,strategy)<0))best={...canonical,engine:'SOL_1_1'};
+  }
+  // The legacy candidate is checked as well: it may use a different placement order.
+  const base=validateVersionedPackingAssignments(lines,rows,assignmentsFromPlan(luna),strategy,'SOL_1_1');
+  if(base.status==='READY_FOR_QUOTE')best={...base,engine:'SOL_1_1'};
+  else if(luna.status==='READY_FOR_QUOTE')best={...base,engine:'SOL_1_1'};
+  const prepacked=units.filter(u=>u.prepacked);
+  const variants:PhysicalUnit[][]=[[],prepacked];
+  if(prepacked.length>1){
+    // Keep larger original cartons separate while optionally consolidating small
+    // equipment, and try each distinct eligible family for smaller shipments.
+    const largest=prepacked.slice().sort((a,b)=>volume(b.dimensions)-volume(a.dimensions)||a.id.localeCompare(b.id));
+    variants.push(largest.slice(0,Math.ceil(largest.length/2)));
+    if(units.length<=100){
+      const groups=new Map<string,PhysicalUnit[]>();
+      for(const u of prepacked){const key=u.sku??String(u.productId);groups.set(key,[...(groups.get(key)??[]),u]);}
+      for(const group of groups.values()){if(variants.length>=7)break;variants.push(group);}
+    }
+  }
+  const seenVariants=new Set<string>();
+  const trialStrategies:PackingStrategy[]=strategy==='CONSERVATIVE'?['CONSERVATIVE']:[strategy,...STRATEGIES.filter(s=>s!==strategy&&s!=='CONSERVATIVE')];
+  const orders=units.length<=120?[ordered,solOrder('weight'),solOrder('volume'),solOrder('footprint')]:[ordered];
+  // Candidate count is bounded independently of elapsed time; large orders use
+  // fewer trials so the UI cannot explode into exhaustive search.
+  const maxTrials=units.length<=60?48:units.length<=120?24:units.length<=400?8:3;
+  let trials=0;
+  outer: for(const independent of variants){
+    const key=independent.map(u=>u.id).sort().join('|');if(seenVariants.has(key))continue;seenVariants.add(key);
+    const kept=new Set(independent.map(u=>u.id));
+    const remaining=units.filter(u=>!kept.has(u.id));
+    const own=independent.map(u=>solOwnPackage(u,'own-'+u.id));
+    // Probe the whole residual in any single compatible carton, not just the
+    // first box selected by the greedy packer.
+    if(remaining.length && remaining.length<=120)for(const box of boxes){
+      for(const sort of orders.slice(0,2)){
+        const probe=openBox(box);
+        for(const u of sort(remaining)){const p=findPlacement(probe,u,strategy);if(!p)break;place(probe,p);}
+        if(probe.placements.length===remaining.length)consider(finish(strategy,units,[...own,packed(probe,'sol-single-'+box.id)],[],[],[]));
+      }
+    }
+    if(!remaining.length){consider(finish(strategy,units,own,[],[],[]));continue;}
+    for(const sort of orders)for(const trial of trialStrategies){
+      if(trials++>=maxTrials)break outer;
+      const candidate=generateHeuristicPlan(remaining,boxes,[],trial,undefined,5000,sort,true);
+      // Prepacked products that couldn't fit an outer box are still shippable
+      // in their own carton; loose units may never be silently dropped.
+      const unassigned=candidate.unpackedItems.filter(i=>!i.unit.prepacked);
+      const fallback=candidate.unpackedItems.filter(i=>i.unit.prepacked).map(i=>solOwnPackage(i.unit,'own-'+i.unit.id));
+      consider(finish(strategy,units,[...own,...candidate.packages,...fallback],[],unassigned,candidate.errors));
+    }
+  }
+  log?.('SOL_SEARCH_COMPLETED',{trials:Math.min(trials,maxTrials),candidates:evaluated.size,packages:best.metrics.packageCount});
+  return best;
+}
+export function generateVersionedPackingPlan(lines:PackingLine[],rows:PackagingRow[],strategy:PackingStrategy,engine:PackingEngine=DEFAULT_PACKING_ENGINE,log?:PackingLog):PackingPlan {
+  if(engine==='SOL_1_1')return generateSolPackingPlan(lines,rows,strategy,log);
+  if(engine==='LUNA_1_0')return generatePackingPlan(lines,rows,strategy,log);
+  throw new Error('Motor de embalaje no válido.');
 }
 
 export function assignmentsFromPlan(plan: PackingPlan): PackingAssignment[] {
@@ -759,23 +949,28 @@ export function applyHeightCuts(plan: PackingPlan, disabled: string[] = []): Pac
 
 // FedEx receives one entry per physical package, with gross mass and external dimensions.
 export function preparePackingQuote(request: PackingRequest, rows: PackagingRow[], extraProtectionVolumeCm3=0) {
-  const originalPlan = validatePackingAssignments(request.lines, rows, request.assignments, request.strategy);
+  const engine=request.engine ?? DEFAULT_PACKING_ENGINE;
+  if(!isPackingEngine(engine))throw new Error('Motor de embalaje no válido.');
+  const originalPlan = validateVersionedPackingAssignments(request.lines, rows, request.assignments, request.strategy, engine);
   const plan = applyHeightCuts(originalPlan, request.disabledHeightCuts);
   const packages = mapPackingToShipment(plan, extraProtectionVolumeCm3);
   return {
     plan,
     packages,
-    snapshot: { ...plan, originalPackages: originalPlan.packages, disabledHeightCuts: request.disabledHeightCuts ?? [], lines: request.lines, assignments: assignmentsFromPlan(plan) },
+    snapshot: { ...plan, engine, originalPackages: originalPlan.packages, disabledHeightCuts: request.disabledHeightCuts ?? [], lines: request.lines, assignments: assignmentsFromPlan(plan) },
   };
 }
 
 export function mapPackingToShipment(plan: PackingPlan, extraProtectionVolumeCm3=0) {
   if(plan.status!=='READY_FOR_QUOTE')throw new Error('Completa y valida la distribución antes de cotizar.');
   if(!nonNegative(extraProtectionVolumeCm3))throw new Error('Volumen de protección no válido.');
+  const receivesProtection = (p: PackingPackage) => plan.engine !== 'SOL_1_1' ||
+    !(p.packagingTypeId === null && p.items.length === 1 && p.items[0].unit.prepacked);
+  const protectionCount=plan.packages.filter(receivesProtection).length;
   return plan.packages.map(p=>{
     const {length,width,height}=p.externalDimensions;
     // Keep the existing final protection allowance, represented as extra external space.
-    const addedHeight=extraProtectionVolumeCm3/plan.packages.length/(length*width);
+    const addedHeight=protectionCount && receivesProtection(p) ? extraProtectionVolumeCm3/protectionCount/(length*width) : 0;
     return {id:p.id,packageTypeId:p.packagingTypeId,name:p.packagingName,quantity:1,contentWeight:p.totalWeight,
       length:Math.ceil(length),width:Math.ceil(width),height:Math.ceil(height+addedHeight),dimensionUnit:'CM' as const,weightUnit:'KG' as const};
   });

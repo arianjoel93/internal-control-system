@@ -54,3 +54,22 @@
   .shipping-packing-product select { max-width: 100%; }
   .shipping-packed-items > div { grid-template-columns: 1fr; }
 }
+
+/* Global version selector, below the packaging catalog. */
+.shipping-engine-settings { margin-top: 26px; padding: 20px; border: 1px solid #dce4df; border-radius: 16px; background: #fcfdfc; min-width: 0; }
+.shipping-engine-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.shipping-engine-heading h3 { margin: 0; font-size: 1.05rem; }
+.shipping-engine-heading p { margin: 6px 0 0; color: #59606a; font-size: .86rem; }
+.shipping-engine-active { background: #e8f2eb; color: #28543c; border-radius: 20px; padding: 6px 10px; font-size: .78rem; font-weight: 600; }
+.shipping-engine-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; border: 0; padding: 0; margin: 18px 0; min-width: 0; }
+.shipping-engine-legend { font-size: .82rem; color: #59606a; margin-bottom: 8px; }
+.shipping-engine-option { display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid #dce4df; background: #fff; border-radius: 12px; cursor: pointer; min-width: 0; }
+.shipping-engine-option.is-selected { border-color: #527c6b; background: #f0f6f2; box-shadow: 0 0 0 1px #527c6b; }
+.shipping-engine-option input[type=radio] { width: 16px; height: 16px; flex: 0 0 16px; margin: 3px 0 0; accent-color: #527c6b; }
+.shipping-engine-option svg { flex: 0 0 22px; color: #527c6b; }
+.shipping-engine-option strong, .shipping-engine-option small { display: block; }
+.shipping-engine-option strong { font-size: .94rem; }
+.shipping-engine-option small { margin-top: 5px; color: #59606a; line-height: 1.45; font-size: .8rem; }
+.shipping-engine-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.shipping-engine-footer small { color: #59606a; }
+@media (max-width: 700px) { .shipping-engine-grid { grid-template-columns: 1fr; } .shipping-engine-settings { padding: 15px; } }

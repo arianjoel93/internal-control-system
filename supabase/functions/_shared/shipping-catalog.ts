@@ -7,6 +7,7 @@ export function supportsStandardPresentation(sku: string | null | undefined, nam
 }
 export type LogisticsMetadata = {
   version: 1;
+  commercial_unit?: string | null;
   weight_origin: DataOrigin;
   dimensions_origin: DataOrigin;
   weight_method: string | null;
@@ -87,6 +88,7 @@ export function normalizeLogisticsMetadata(input: unknown, values: CatalogValues
     return value as DataOrigin;
   };
   const result: LogisticsMetadata = {
+    commercial_unit: text(raw.commercial_unit),
     version: 1, weight_origin: values.unit_weight_kg === null ? 'UNKNOWN' : origin(raw.weight_origin),
     dimensions_origin: [values.length_cm, values.width_cm, values.height_cm].some(v => v === null) ? 'UNKNOWN' : origin(raw.dimensions_origin),
     weight_method: text(raw.weight_method), dimensions_method: text(raw.dimensions_method),
@@ -144,6 +146,7 @@ export function mergeCatalogCandidate(existing: Record<string, unknown> | undefi
   };
   return { ...values, ...catalogComputedWeights(values), logistics_metadata: {
     ...nextMeta,
+    commercial_unit: nextMeta.commercial_unit ?? oldMeta.commercial_unit ?? null,
     ...((oldMeta.standard_presentation || nextMeta.standard_presentation) ? { standard_presentation: supportsStandardPresentation(incoming.sku, incoming.product_name ?? '', nextMeta.source_sheet ?? oldMeta.source_sheet ?? '') ? nextMeta.standard_presentation ?? oldMeta.standard_presentation : null } : {}),
     ...(keepWeight ? { weight_origin: oldMeta.weight_origin, weight_method: oldMeta.weight_method } : {}),
     ...(keepDimensions ? { dimensions_origin: oldMeta.dimensions_origin, dimensions_method: oldMeta.dimensions_method } : {}),
@@ -162,7 +165,7 @@ export function parseCatalogSheets(sheets: CatalogSheet[]) {
     const get = (...names: string[]) => names.map(name => raw[key(name)]).find(v => v !== null && v !== undefined && v !== '');
     const description = text(get('Descripcion', 'Description', 'Nombre'));
     const equipment = key(sheet.name) === 'equipos';
-    const thermalBox = (/^\d{6}PT\d{2}/i.test(sku) || /PAPEL\s+TICKET/i.test(description ?? '')) && /CAJA\s*\/\s*\d+\s*ROLLOS?\b/i.test(description ?? '');
+    const thermalBox = (/^\d{6}PT\d{2}/i.test(sku) || /PAPEL\s+TICKET/i.test(description ?? '')) && /CAJA\s*(?:\/|C\s*\/)\s*\d+\s*(?:ROLLOS?|ROLL|PZAS?|PIEZAS?)\b/i.test(description ?? '');
     const dimensionsText = text(get('Caja de Empaque (ancho x largo x alto cm)', 'Caja de Empaque'));
     const match = dimensionsText?.match(/^\s*(\d+(?:[.,]\d+)?)\s*[X×]\s*(\d+(?:[.,]\d+)?)\s*[X×]\s*(\d+(?:[.,]\d+)?)\s*$/i);
     const outer = match ? { width_cm: positive(match[1]), length_cm: positive(match[2]), height_cm: positive(match[3]) } : null;

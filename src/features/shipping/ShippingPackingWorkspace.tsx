@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Box, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { ShippingPackageType } from '../../lib/types';
-import { packagingDisplayName, assignmentsFromPlan, buildPresentationAlternatives, normalizePackingLines, resolveShippingQuantity, type PackingAssignment, type PackingLine, type PackingPlan, type PackingStrategy } from '../../../supabase/functions/_shared/shipping-packing';
+import { packagingDisplayName, assignmentsFromPlan, buildPresentationAlternatives, normalizePackingLines, resolveShippingQuantity, type PackingAssignment, type PackingLine, type PackingPlan, type PackingStrategy, type PackingEngine, DEFAULT_PACKING_ENGINE, PACKING_ENGINE_LABELS } from '../../../supabase/functions/_shared/shipping-packing';
 import { saveShippingProductDimension, type ShippingOrderLine, type ShippingPhysicalRules } from './shippingQuotesService';
 import './shippingPacking.css';
 
@@ -107,9 +107,9 @@ export function ShippingProductInputs({ lines, isAdmin, onChange }: { lines: Shi
   </section>;
 }
 
-export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,strategy,onStrategy,onAssignments,onRecalculate,disabledHeightCuts,onHeightCut}: {
+export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,strategy,engine=DEFAULT_PACKING_ENGINE,onStrategy,onAssignments,onRecalculate,disabledHeightCuts,onHeightCut}: {
   disabledHeightCuts:string[]; onHeightCut:(id:string,enabled:boolean)=>void;
-  plan:PackingPlan; lines:PackingLine[]; assignments:PackingAssignment[]; packageTypes:ShippingPackageType[]; strategy:PackingStrategy;
+  plan:PackingPlan; lines:PackingLine[]; assignments:PackingAssignment[]; packageTypes:ShippingPackageType[]; strategy:PackingStrategy; engine?:PackingEngine;
   onStrategy:(s:PackingStrategy)=>void; onAssignments:(a:PackingAssignment[])=>void; onRecalculate:()=>void;
 }) {
   const [newBox,setNewBox]=useState('');
@@ -117,7 +117,7 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
   const [page,setPage]=useState(0);
   const units=normalizePackingLines(lines).units;
   const unitMap=new Map(units.map(u=>[u.id,u]));
-  const alternatives = useMemo(() => buildPresentationAlternatives(lines, packageTypes, strategy), [lines, packageTypes, strategy]);
+  const alternatives = useMemo(() => engine === 'LUNA_1_0' ? buildPresentationAlternatives(lines, packageTypes, strategy) : null, [lines, packageTypes, strategy, engine]);
   const active=packageTypes.filter(t=>t.is_active);
   const nextId=()=>`manual-${crypto.randomUUID()}`;
   const safePage=Math.min(page,Math.max(0,Math.ceil(assignments.length/5)-1));
@@ -137,7 +137,7 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
   }
   return <section className="shipping-packing-workspace">
     {plan.errors.map((error, index) => <p role="alert" className="form-error" key={index}>{error}</p>)}
-    <div className="shipping-packing-toolbar"><div><h3>Distribución propuesta del envío</h3><p>Valida el contenido de cada caja antes de cotizar.</p></div><Box size={24}/></div>
+    <div className="shipping-packing-toolbar"><div><h3>Distribución propuesta del envío</h3><p>{PACKING_ENGINE_LABELS[engine]} · Valida el contenido de cada caja antes de cotizar.</p></div><Box size={24}/></div>
     {alternatives ? <section className="shipping-presentation-options" aria-label="Alternativas de presentación completa y sobrantes">
       <h4>Cajas completas y rollos sobrantes</h4>
       <p>Propuestas aproximadas, sin comparación de tarifas. Las cajas del proveedor permanecen cerradas.</p>
@@ -151,7 +151,7 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
           <button type="button" className="secondary-button" onClick={() => onAssignments(assignmentsFromPlan(candidate))}>Usar esta distribución</button>
         </> : <p>No se encontró un acomodo válido con los datos y cajas disponibles.</p>}
       </div>)}</div>
-    </section> : <p className="shipping-quotes-muted">La comparación se activa cuando la cantidad alcanza una presentación completa configurada. En los datos físicos del producto puedes registrar los rollos por caja, medidas exteriores y peso bruto del proveedor.</p>}
+    </section> : engine === 'SOL_1_1' ? <p className="shipping-quotes-muted">Sol compara acomodos completos, cajas propias y embalajes disponibles conforme a la estrategia elegida.</p> : <p className="shipping-quotes-muted">La comparación se activa cuando la cantidad alcanza una presentación completa configurada. En los datos físicos del producto puedes registrar los rollos por caja, medidas exteriores y peso bruto del proveedor.</p>}
     <p className="shipping-quotes-muted">{packingStrategyDescriptions[strategy]}</p>
     <ShippingPackingViewer plan={plan} lines={lines} disabledHeightCuts={disabledHeightCuts} onHeightCut={onHeightCut} />
     <div className="shipping-packing-toolbar">
@@ -184,3 +184,4 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
     {ownUnit?<PackingModal title="Confirmar paquete individual" onClose={()=>setOwnUnit(null)}><p>Confirma que {unitMap.get(ownUnit)?.productName} puede enviarse con sus dimensiones propias y sin caja adicional. Se mantendrá como una sola unidad.</p><div className="shipping-packing-actions"><button type="button" onClick={()=>{const remaining=assignments.map(a=>({...a,unitIds:a.unitIds.filter(id=>id!==ownUnit)})).filter(a=>a.unitIds.length);onAssignments([{id:nextId(),packagingTypeId:null,ownPackageConfirmed:true,unitIds:[ownUnit]},...remaining]);setOwnUnit(null);}}>Confirmar paquete individual</button></div></PackingModal>:null}
   </section>;
 }
+
