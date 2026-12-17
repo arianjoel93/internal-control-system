@@ -55,21 +55,29 @@
   .shipping-packed-items > div { grid-template-columns: 1fr; }
 }
 
+.shipping-presentation-action{display:flex;justify-content:flex-end}.shipping-presentation-action>button{display:inline-flex;align-items:center;gap:8px;min-height:42px;font-size:13px}.shipping-packing-modal:has(.shipping-presentation-options){width:min(820px,100%)}.shipping-presentation-options>.shipping-packing-fields{align-items:stretch}.shipping-presentation-options .shipping-packing-fields>div>button{margin-top:auto;min-height:44px}.shipping-presentation-options .shipping-packing-fields>div>strong{font-size:14px;line-height:1.5}
+@media(max-width:600px){.shipping-presentation-action>button{width:100%;justify-content:center;min-height:44px}}
+
+/* Product cards respond to their available space, capped at three columns. */
+.shipping-packing-products{container-type:inline-size;container-name:shipping-order-products}
+.shipping-packing-products>.shipping-packing-product-list{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:stretch}
+.shipping-packing-products>.shipping-packing-product-list>.shipping-packing-product{flex-direction:column;align-items:stretch;justify-content:flex-start;gap:14px;padding:16px;border:1px solid #e0e8ec;background:#f8fbfb;border-radius:13px}
+.shipping-packing-products>.shipping-packing-product-list>.shipping-packing-product>div{width:100%;line-height:1.5}
+.shipping-packing-products>.shipping-packing-product-list>.shipping-packing-product>div>span{font-size:14px;font-weight:600;color:#20323a}
+.shipping-packing-products>.shipping-packing-product-list>.shipping-packing-product>button{align-self:flex-end;margin-top:auto;min-height:38px;width:auto}
+@container shipping-order-products (min-width:600px){.shipping-packing-products>.shipping-packing-product-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container shipping-order-products (min-width:900px){.shipping-packing-products>.shipping-packing-product-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
 /* Global version selector, below the packaging catalog. */
 .shipping-engine-settings { margin-top: 26px; padding: 20px; border: 1px solid #dce4df; border-radius: 16px; background: #fcfdfc; min-width: 0; }
 .shipping-engine-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .shipping-engine-heading h3 { margin: 0; font-size: 1.05rem; }
 .shipping-engine-heading p { margin: 6px 0 0; color: #59606a; font-size: .86rem; }
 .shipping-engine-active { background: #e8f2eb; color: #28543c; border-radius: 20px; padding: 6px 10px; font-size: .78rem; font-weight: 600; }
-.shipping-engine-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; border: 0; padding: 0; margin: 18px 0; min-width: 0; }
-.shipping-engine-legend { font-size: .82rem; color: #59606a; margin-bottom: 8px; }
-.shipping-engine-option { display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid #dce4df; background: #fff; border-radius: 12px; cursor: pointer; min-width: 0; }
-.shipping-engine-option.is-selected { border-color: #527c6b; background: #f0f6f2; box-shadow: 0 0 0 1px #527c6b; }
-.shipping-engine-option input[type=radio] { width: 16px; height: 16px; flex: 0 0 16px; margin: 3px 0 0; accent-color: #527c6b; }
-.shipping-engine-option svg { flex: 0 0 22px; color: #527c6b; }
-.shipping-engine-option strong, .shipping-engine-option small { display: block; }
-.shipping-engine-option strong { font-size: .94rem; }
-.shipping-engine-option small { margin-top: 5px; color: #59606a; line-height: 1.45; font-size: .8rem; }
+.shipping-engine-select-field { margin: 18px 0; max-width: 460px; min-width: 0; }
+.shipping-engine-select-field label { display: flex; flex-direction: column; gap: 7px; }
+.shipping-engine-select-field select { width: 100%; min-height: 42px; }
+.shipping-engine-select-field small { display: block; color: #59606a; line-height: 1.45; margin-top: 8px; font-size: .8rem; }
 .shipping-engine-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .shipping-engine-footer small { color: #59606a; }
-@media (max-width: 700px) { .shipping-engine-grid { grid-template-columns: 1fr; } .shipping-engine-settings { padding: 15px; } }
+@media (max-width: 700px) { .shipping-engine-select-field { max-width: 100%; } .shipping-engine-settings { padding: 15px; } }

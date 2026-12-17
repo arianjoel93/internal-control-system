@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Box, Moon, Sun, Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { Box, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import type { ShippingPackageType } from '../../lib/types';
 import { deleteShippingPackageType, saveShippingPackageType, saveShippingPackingEngine, type ShippingBootstrap, type ShippingPackageTypeDraft } from './shippingQuotesService';
 import { PackingModal, PackingNumber } from './ShippingPackingWorkspace';
@@ -8,17 +8,19 @@ import { fmtPacking } from './packingPreview';
 import { DEFAULT_PACKING_ENGINE, PACKING_ENGINE_LABELS, type PackingEngine } from '../../../supabase/functions/_shared/shipping-packing';
 
 const engines = [
-  { id:'LUNA_1_0', icon:Moon, description:'Motor original. Mantiene las reglas y estrategias actuales.' },
-  { id:'SOL_1_1', icon:Sun, description:'Compara el pedido completo: cajas propias, presentaciones cerradas y combinaciones de embalaje. Por defecto utiliza la estrategia Equilibrado.' },
+  { id:'LUNA_1_0', description:'Motor original. Mantiene las reglas y estrategias actuales.' },
+  { id:'SOL_1_1', description:'Compara el pedido completo: cajas propias, presentaciones cerradas y combinaciones de embalaje. Por defecto utiliza la estrategia Equilibrado.' },
 ] as const;
 
 function PackingEngineSettings({config}: {config: ShippingBootstrap['config']}) {
   const active = config?.packing_engine ?? DEFAULT_PACKING_ENGINE;
+  const localPreview = Boolean(config?.packing_engine_local_preview);
+  const canSave = Boolean(config?.packing_engine);
   const [selected, setSelected] = useState<PackingEngine>(active);
   const client = useQueryClient();
   useEffect(() => { setSelected(active); }, [active]);
   const save = useMutation({
-    mutationFn: saveShippingPackingEngine,
+    mutationFn: (engine: PackingEngine) => saveShippingPackingEngine(engine, config),
     onSuccess: ({config: updated}) => {
       client.setQueriesData<ShippingBootstrap>({queryKey:['shipping-quotes-bootstrap']},
         previous => previous ? {...previous,config:updated} : previous);
@@ -28,23 +30,24 @@ function PackingEngineSettings({config}: {config: ShippingBootstrap['config']}) 
   });
   return <section className="shipping-engine-settings" aria-labelledby="shipping-engine-title">
     <div className="shipping-engine-heading">
-      <div><h3 id="shipping-engine-title">Motor de embalaje</h3><p>Selecciona el motor que utilizará el cotizador para las nuevas cotizaciones de todos los usuarios.</p></div>
-      <span className="shipping-engine-active">Activo: {PACKING_ENGINE_LABELS[active]}</span>
+      <div><h3 id="shipping-engine-title">Motor de embalaje</h3><p>{localPreview ? 'Prueba ambos motores en este navegador sin modificar producción.' : 'Selecciona el motor que utilizará el cotizador para las nuevas cotizaciones de todos los usuarios.'}</p></div>
+      <span className="shipping-engine-active">{localPreview ? 'Prueba local' : 'Activo'}: {PACKING_ENGINE_LABELS[active]}</span>
     </div>
-    <fieldset className="shipping-engine-grid" disabled={save.isPending || !config}>
-      <legend className="shipping-engine-legend">Motor seleccionado</legend>
-      {engines.map(({id,icon:Icon,description})=><label key={id} className={`shipping-engine-option ${selected===id?'is-selected':''}`}>
-        <input type="radio" name="packing-engine" value={id} checked={selected===id} onChange={()=>{save.reset();setSelected(id);}}/>
-        <Icon size={22} aria-hidden="true"/>
-        <span><strong>{PACKING_ENGINE_LABELS[id]}</strong><small>{description}</small></span>
-      </label>)}
-    </fieldset>
+    <div className="shipping-engine-select-field">
+      <label className="field" htmlFor="shipping-packing-engine"><span>Modelo del motor</span>
+        <select id="shipping-packing-engine" value={selected} disabled={save.isPending || !canSave} aria-describedby="shipping-engine-description" onChange={event=>{save.reset();setSelected(event.target.value as PackingEngine);}}>
+          {engines.map(({id})=><option key={id} value={id}>{PACKING_ENGINE_LABELS[id]}</option>)}
+        </select>
+      </label>
+      <small id="shipping-engine-description">{engines.find(({id})=>id===selected)?.description}</small>
+    </div>
     <div className="shipping-engine-footer">
       <div aria-live="polite">{!config ? <small>Guarda primero la configuración de FedEx.</small> :
+        !canSave ? <small>La función de selección global todavía no está habilitada en el servidor.</small> :
         save.error ? <p className="form-error">{save.error.message}</p> :
-        save.isSuccess && selected===active ? <small>Motor guardado correctamente.</small> :
+        save.isSuccess && selected===active ? <small>{localPreview ? 'Motor guardado para pruebas locales.' : 'Motor guardado correctamente.'}</small> :
         selected!==active ? <small>Cambio pendiente de guardar.</small> : <small>Las cotizaciones anteriores no se modifican.</small>}</div>
-      <button type="button" disabled={!config || selected===active || save.isPending} onClick={()=>save.mutate(selected)}><Save size={16}/>{save.isPending?'Guardando...':'Guardar motor'}</button>
+      <button type="button" disabled={!canSave || selected===active || save.isPending} onClick={()=>save.mutate(selected)}><Save size={16}/>{save.isPending?'Guardando...':'Guardar motor'}</button>
     </div>
   </section>;
 }
@@ -68,9 +71,9 @@ export function ShippingPackagingSettings({packageTypes,config}: {packageTypes:S
   return <article className="panel shipping-packaging-settings">
     <div className="panel-header"><div><h2>Embalajes</h2><p>Medidas internas para acomodar los productos. Medidas externas y peso bruto para FedEx.</p></div><Box size={24}/></div>
     <div className="shipping-packing-toolbar"><input aria-label="Buscar embalaje" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar nombre o código"/><button type="button" onClick={()=>{save.reset();setDraft(newDraft());}}><Plus size={16}/>Nuevo embalaje</button></div>
-    <div className="table-wrap"><table className="records-table shipping-packing-catalog"><thead><tr><th>Embalaje</th><th>Medidas internas / externas</th><th>Peso vacío / máximo</th><th>Ocupación</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
-      {filtered.map(t=><tr key={t.id}><td>{t.name}<small>{t.internal_code}</small></td><td>{t.internal_length??t.length} × {t.internal_width??t.width} × {t.internal_height??t.height}<small>{t.external_length??t.length} × {t.external_width??t.width} × {t.external_height??t.height} {t.dimension_unit.toLowerCase()}</small></td>
-        <td>{fmtPacking(Number(t.empty_weight))} / {fmtPacking(Number(t.max_weight))} {t.weight_unit.toLowerCase()}</td><td>{t.max_fill_percent??100} %</td><td>{t.is_active?'Activo':'Inactivo'}</td><td><div className="shipping-packing-actions"><button type="button" className="shipping-catalog-icon" aria-label={`Editar ${t.name}`} title="Editar" onClick={()=>{save.reset();setDraft({...newDraft(),...t});}}><Pencil size={16}/></button><button type="button" className="shipping-catalog-icon shipping-delete-action" aria-label={`Borrar ${t.name}`} title="Borrar" onClick={()=>{remove.reset();setRemoving(t);}}><Trash2 size={16}/></button></div></td></tr>)}
+    <div className="table-wrap shipping-mobile-records"><table role="table" className="records-table shipping-packing-catalog"><thead><tr><th>Embalaje</th><th>Medidas internas / externas</th><th>Peso vacío / máximo</th><th>Ocupación</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
+      {filtered.map(t=><tr key={t.id}><td data-label="Embalaje">{t.name}<small>{t.internal_code}</small></td><td data-label="Medidas internas / externas">{t.internal_length??t.length} × {t.internal_width??t.width} × {t.internal_height??t.height}<small>{t.external_length??t.length} × {t.external_width??t.width} × {t.external_height??t.height} {t.dimension_unit.toLowerCase()}</small></td>
+        <td data-label="Peso vacío / máximo">{fmtPacking(Number(t.empty_weight))} / {fmtPacking(Number(t.max_weight))} {t.weight_unit.toLowerCase()}</td><td data-label="Ocupación">{t.max_fill_percent??100} %</td><td data-label="Estado">{t.is_active?'Activo':'Inactivo'}</td><td data-label="Acciones"><div className="shipping-packing-actions"><button type="button" className="shipping-catalog-icon" aria-label={`Editar ${t.name}`} title="Editar" onClick={()=>{save.reset();setDraft({...newDraft(),...t});}}><Pencil size={16}/></button><button type="button" className="shipping-catalog-icon shipping-delete-action" aria-label={`Borrar ${t.name}`} title="Borrar" onClick={()=>{remove.reset();setRemoving(t);}}><Trash2 size={16}/></button></div></td></tr>)}
     </tbody></table></div>
     {!filtered.length?<p>No hay embalajes que coincidan. Agrega uno con las medidas reales de tus cajas.</p>:null}
     <PackingEngineSettings config={config} />
@@ -89,4 +92,3 @@ export function ShippingPackagingSettings({packageTypes,config}: {packageTypes:S
     {removing?<PackingModal title="Eliminar embalaje" onClose={()=>{if(!remove.isPending)setRemoving(null);}}><p>¿Eliminar {removing.name}? Dejará de estar disponible para nuevos planes. Las cotizaciones guardadas conservarán su información.</p>{remove.error?<p className="form-error">{remove.error.message}</p>:null}<div className="shipping-packing-actions"><button type="button" disabled={remove.isPending} onClick={()=>remove.mutate(removing.id)}>{remove.isPending?'Eliminando...':'Confirmar eliminación'}</button></div></PackingModal>:null}
   </article>;
 }
-

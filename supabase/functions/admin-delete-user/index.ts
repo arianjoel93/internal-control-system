@@ -1,7 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
-const DESIGNATED_OWNER_EMAIL = 'joeltrincadov@gmail.com';
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -67,9 +65,6 @@ Deno.serve(async (req) => {
     }
 
     const targetEmail = String(targetUser.email ?? body.email ?? '').trim().toLowerCase();
-    if (targetEmail === DESIGNATED_OWNER_EMAIL) {
-      return jsonResponse({ error: 'No se puede eliminar el Propietario principal.' }, 409);
-    }
 
     const { data: permission, error: permissionError } = await adminClient
       .from('admin_module_permissions')
@@ -119,7 +114,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function isOwner(adminClient: ReturnType<typeof createClient>, userId: string, email?: string | null) {
+async function isOwner(adminClient: ReturnType<typeof createClient>, userId: string, _email?: string | null) {
   const { data, error } = await adminClient
     .from('admin_module_permissions')
     .select('role, is_active')
@@ -127,8 +122,7 @@ async function isOwner(adminClient: ReturnType<typeof createClient>, userId: str
     .maybeSingle();
 
   if (error) throw error;
-  return (data?.role === 'owner' && data?.is_active !== false) ||
-    email?.trim().toLowerCase() === DESIGNATED_OWNER_EMAIL;
+  return data?.role === 'owner' && data?.is_active === true;
 }
 
 async function writeAuditLog(

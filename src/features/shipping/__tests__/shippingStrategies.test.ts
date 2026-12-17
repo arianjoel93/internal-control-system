@@ -9,6 +9,35 @@ const equipment:PackingLine={lineId:1,productId:1,sku:'TSC-DA220',productName:'I
   lengthCm:10,widthCm:8,heightCm:6,weightKg:2,logisticsMetadata:normalizeLogisticsMetadata({source_sheet:'Equipos'},
     {length_cm:10,width_cm:8,height_cm:6,unit_weight_kg:2})};
 const rolls:PackingLine={lineId:2,productId:2,sku:'ROLL',productName:'Rollos',quantity:3,uom:'Rollos',lengthCm:3,widthCm:3,heightCm:3,weightKg:.1};
+
+const closedTickets:PackingLine={...equipment,sku:'057040PT011P0000CSC050',productName:'PAPEL TICKET CAJA/50 ROLLOS',logisticsMetadata:normalizeLogisticsMetadata({physical_unit:'CAJA'}, {length_cm:10,width_cm:8,height_cm:6,unit_weight_kg:2})};
+const closedLabels:PackingLine={...equipment,sku:'051025TD011P0000C1P2K5',productName:'Etiquetas',quantity:90,uom:'Millares',lengthCm:2,widthCm:2,heightCm:2,weightKg:.04,
+ logisticsMetadata:normalizeLogisticsMetadata({physical_unit:'ROLLO',standard_presentation:{units_per_box:36,length_cm:10,width_cm:8,height_cm:6,gross_weight_kg:2,origin:'DECLARED'}},{length_cm:2,width_cm:2,height_cm:2,unit_weight_kg:.04})};
+
+for(const [name,closed] of [['tickets',closedTickets],['etiquetas',closedLabels],['equipo',equipment]] as const){
+ test(`${name}: una caja completa que queda sola usa su empaque propio en todas las estrategias`,()=>{
+  for(const strategy of ['MIN_PACKAGES','COMPACT','BALANCED','CONSERVATIVE'] as const){
+   const lines=[closed,rolls],rows=[box('small',8),box('large',20,2.1)];
+   const plan=generatePackingPlan(lines,rows,strategy);
+   const pkg=plan.packages.find(p=>p.items.some(i=>i.unit.productId===1))!;
+   assert.equal(pkg.items.length,1);assert.equal(pkg.packagingTypeId,null);assert.equal(pkg.packagingWeight,0);
+   assert.equal(pkg.totalWeight,2);assert.deepEqual(pkg.externalDimensions,{length:10,width:8,height:6});
+   const validated=preparePackingQuote({version:1,strategy,lines,assignments:assignmentsFromPlan(plan)},rows);
+   assert.equal(validated.plan.status,'READY_FOR_QUOTE');assert.equal(validated.plan.metrics.grossWeight,plan.metrics.grossWeight);
+  }
+ });
+ test(`${name}: validación retira caja exterior de una única presentación y permite consolidación mixta`,()=>{
+  const rows=[box('outer',20)];const unitId=assignmentsFromPlan(generatePackingPlan([closed],rows))[0].unitIds[0];
+  const checked=preparePackingQuote({version:1,strategy:'MIN_PACKAGES',lines:[closed],assignments:[{id:'manual',packagingTypeId:'outer',unitIds:[unitId]}]},rows);
+  assert.equal(checked.plan.packages[0].packagingTypeId,null);assert.equal(checked.plan.packages[0].totalWeight,2);
+  const mixed=generatePackingPlan([closed,rolls],rows,'MIN_PACKAGES');
+  assert.equal(mixed.packages.length,1);assert.equal(mixed.packages[0].packagingTypeId,'outer');assert.equal(mixed.packages[0].packagingWeight,.5);
+ });
+}
+test('un rollo suelto conserva la caja exterior del catálogo',()=>{
+ const plan=generatePackingPlan([{...rolls,quantity:1}],[box('outer',8)]);
+ assert.equal(plan.packages[0].packagingTypeId,'outer');assert.equal(plan.packages[0].packagingWeight,.5);
+});
 test('pedido grande llena la máster antes de abrir otra y recorta solo el sobrante',()=>{
   const rows=[{...box('small',10,1000),max_fill_percent:100},{...box('master',20,1000),max_fill_percent:100}];
   const lines=[{...rolls,quantity:200,lengthCm:4,widthCm:4,heightCm:4,canRotate:false}];

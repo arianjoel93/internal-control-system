@@ -1,3 +1,4 @@
+import {useUserDisplayName} from '../../lib/useUserDisplayName';
 import { LogOut } from "lucide-react";
 
 type SidebarUserFooterProps = {
@@ -12,14 +13,14 @@ export function SidebarUserFooter({
   statusLabel = "Sesión activa",
 }: SidebarUserFooterProps) {
   const normalizedEmail = (email ?? "").trim();
-  const displayEmail = normalizedEmail || "Sin correo";
-  const initials = buildInitials(normalizedEmail);
+  const displayName = useUserDisplayName(normalizedEmail) || "Usuario sin nombre";
+  const initials = buildInitials(displayName);
 
   return (
     <div className="reports-sidebar-user admin-sidebar-user-footer">
       <div className="reports-sidebar-user-avatar">{initials}</div>
       <div>
-        <strong>{displayEmail}</strong>
+        <strong>{displayName}</strong>
         <small>{statusLabel}</small>
       </div>
       <button
@@ -34,7 +35,6 @@ export function SidebarUserFooter({
   );
 }
 
-function buildInitials(email: string) {
-  const source = email.split("@")[0] || "US";
-  return source.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "US";
+function buildInitials(name: string) {
+ return name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase()||'US';
 }

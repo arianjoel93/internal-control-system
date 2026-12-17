@@ -1,0 +1,140 @@
+/* Mobile presentation only. Keep quotation, packing and permission rules shared. */
+@media screen and (max-width: 900px) {
+  .admin-shell.shipping-quotes-shell { display: block; min-height: 100dvh; }
+  .shipping-quotes-shell > .admin-sidebar {
+    position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto; min-height: 0; gap: 12px;
+    padding: calc(12px + env(safe-area-inset-top)) 14px 0;
+    border: 0; border-bottom: 1px solid #dbe6e8; box-shadow: none; background: #fff;
+  }
+  .shipping-quotes-shell .admin-module-back { min-height: 44px; padding: 6px 0; gap: 8px; }
+  .shipping-quotes-shell .admin-module-back-label { font-size: 15px; }
+  .shipping-quotes-shell .admin-sidebar-user-footer { grid-column: 2; grid-row: 1; margin: 0; max-width: 130px; }
+  .shipping-quotes-shell .admin-sidebar-user-footer { padding: 0; border: 0; background: transparent; gap: 7px; }
+  .shipping-quotes-shell .admin-sidebar-user-footer > div:not(.reports-sidebar-user-avatar) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .shipping-quotes-shell .admin-sidebar-user-logout { min-width: 44px; min-height: 44px; width: 44px; }
+  .shipping-quotes-shell .admin-nav {
+    grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto; max-width: 100%;
+    padding: 0 0 12px; scrollbar-width: thin; scroll-snap-type: x proximity;
+  }
+  .shipping-quotes-shell .admin-nav button {
+    position: relative; display: flex; flex: 1 0 88px; flex-direction: column; align-items: center;
+    justify-content: center; gap: 6px; width: auto; min-height: 64px; padding: 9px 6px;
+    border-radius: 12px; font-size: 11px; line-height: 1.3; text-align: center;
+    white-space: normal; scroll-snap-align: start;
+  }
+  .shipping-quotes-shell .admin-nav .shipping-sidebar-count { position: absolute; top: 3px; right: 5px; min-width: 17px; padding: 2px 4px; font-size: 10px; }
+  .shipping-quotes-shell .admin-nav button.active { background: #eaf4f5; border-color: #bcd8dd; color: #205e6b; }
+  .shipping-quotes-shell .admin-workspace { padding: 18px 12px calc(24px + env(safe-area-inset-bottom)); }
+  .shipping-quotes-shell .admin-section { gap: 16px; }
+  .shipping-quotes-shell .admin-section-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 0; }
+  .shipping-quotes-shell .admin-section-head h2 { font-size: 20px; }
+  .shipping-quotes-shell .admin-section-head .eyebrow { display: none; }
+  .shipping-quotes-shell .shipping-status-strip { gap: 4px; font-size: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .shipping-quotes-shell .panel { padding: 16px; border-radius: 16px; }
+  .shipping-quotes-shell :is(input:not([type=checkbox]):not([type=range]),select,textarea),
+  :is(.shipping-modal-card,.shipping-packing-modal) :is(input:not([type=checkbox]):not([type=range]),select,textarea) {
+    font-size: 16px; min-width: 0; max-width: 100%; box-sizing: border-box;
+  }
+  .shipping-quotes-shell :is(button,select),
+  :is(.shipping-modal-card,.shipping-packing-modal) :is(button,select) { min-height: 44px; }
+  .shipping-quotes-shell :is(button,input,select,textarea,summary):focus-visible { outline: 2px solid #286f7e; outline-offset: 3px; }
+  .shipping-quotes-shell :is(.panel-header,.shipping-history-heading,.shipping-packing-toolbar) { gap: 12px; flex-wrap: wrap; }
+  .shipping-quotes-shell :is(.shipping-history-heading,.shipping-packing-toolbar) { display: flex; align-items: flex-start; justify-content: space-between; }
+  .shipping-quotes-shell .shipping-history-heading > div { flex: 1; min-width: 0; }
+  .shipping-quotes-shell .shipping-history-heading > svg { flex: 0 0 auto; color: #61737b; }
+  .shipping-quotes-shell :is(.shipping-history-heading,.panel-header) h3 { font-size: 18px; }
+  .shipping-quotes-shell :is(.shipping-history-heading,.panel-header) p { font-size: 12px; line-height: 1.5; }
+  .shipping-quotes-shell .shipping-wizard-header { padding: 4px 0; gap: 12px; flex-wrap: wrap; }
+  .shipping-quotes-shell .shipping-wizard-header h2 { font-size: 24px; }
+  .shipping-quotes-shell .shipping-wizard-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+  .shipping-quotes-shell .shipping-wizard-tabs button { min-width: 0; padding: 10px 6px; font-size: 12px; gap: 6px; }
+  .shipping-quotes-shell .shipping-wizard-tabs small { display: none; }
+  .shipping-quotes-shell .shipping-wizard-actions { gap: 8px; flex-wrap: wrap; }
+  .shipping-quotes-shell .shipping-wizard-actions button { flex: 1 1 120px; font-size: 12px; padding: 10px; }
+  .shipping-quotes-shell .shipping-order-lookup .shipping-postal-row { width: 100%; }
+  .shipping-quotes-shell .shipping-order-lookup .shipping-postal-row input { width: 100%; flex: 1 1 0; }
+  .shipping-quotes-shell :is(.form-grid,.shipping-detail-summary,.shipping-summary-grid) { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+  .shipping-quotes-shell .shipping-form-band { padding: 14px; }
+  .shipping-quotes-shell .shipping-3d-layout { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .shipping-quotes-shell .shipping-3d-stage canvas,
+  .shipping-modal-card .shipping-3d-stage canvas { height: clamp(240px,70vw,340px); }
+  .shipping-quotes-shell .shipping-3d-stage-head { align-items: flex-start; overflow-wrap: anywhere; }
+  .shipping-quotes-shell :is(.shipping-3d-controls,.shipping-3d-package-picker,.warehouse-package-tabs) { gap: 8px; }
+  .shipping-quotes-shell .shipping-3d-package-picker { display: flex; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 8px; }
+  .shipping-quotes-shell .shipping-3d-package-picker button { flex: 0 0 auto; }
+  .shipping-quotes-shell .shipping-3d-controls button { flex: 1 1 auto; }
+  .shipping-quotes-shell .shipping-packing-actions { flex-wrap: wrap; }
+  .shipping-quotes-shell .shipping-packing-actions select { flex-basis: 100%; }
+  .shipping-quotes-shell .shipping-packing-product { gap: 10px; padding: 14px; }
+  .shipping-quotes-shell .shipping-preparation { gap: 12px; }
+  .shipping-quotes-shell .shipping-preparation > h3 { margin: 0; }
+  .shipping-quotes-shell .shipping-preparation-tools { margin: 0; padding-block: 0 12px; }
+  .shipping-quotes-shell .shipping-preparation-toolbar { justify-content: flex-end; gap: 8px; }
+  .shipping-quotes-shell :is(.shipping-preparation-tool,.shipping-history-tool,.shipping-catalog-icon,.warehouse-print) { width: 44px; min-width: 44px; height: 44px; }
+  .shipping-quotes-shell .shipping-history-controls { padding-block: 14px; gap: 10px; }
+  .shipping-quotes-shell .pagination-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding-top: 20px; margin-top: 12px; }
+  .shipping-quotes-shell .pagination-row > span { flex-basis: 100%; font-size: 12px; }
+  .shipping-quotes-shell .pagination-row > div { display: flex; width: 100%; gap: 12px; }
+  .shipping-quotes-shell .pagination-row button { flex: 1; margin: 0; }
+
+  /* One semantic table, presented as cards on phones; no duplicate controls. */
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) { overflow: visible; border: 0; background: transparent; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) table { display: block; min-width: 0; width: 100%; border: 0; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) thead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) tbody { display: grid; gap: 14px; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) tbody tr {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 14px; padding: 4px 14px;
+    border: 1px solid #dbe6e8; border-radius: 14px; background: #fff; box-shadow: 0 3px 12px #20323a05;
+  }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td {
+    display: block; min-width: 0; width: auto; max-width: none; padding: 11px 0; text-align: left;
+    white-space: normal; border: 0; border-bottom: 1px solid #eef2f4; overflow-wrap: anywhere; font-size: 13px;
+  }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td::before {
+    content: attr(data-label); display: block; margin-bottom: 6px; font-size: 11px; font-weight: 500; color: #61737b;
+  }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td:first-child { background: transparent; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td:is(:first-child,:nth-child(2),:last-child) { grid-column: 1 / -1; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td:first-child strong { font-size: 17px; color: #20323a; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td:last-child { border: 0; }
+  .shipping-quotes-shell :is(.shipping-preparation-queue-table,.shipping-cost-records,.shipping-mobile-records) td:last-child::before { display: none; }
+  .shipping-quotes-shell .shipping-queue-review { justify-content: center; width: 100%; min-height: 44px; border-radius: 10px; background: #edf6f7; color: #205e6b; }
+  .shipping-quotes-shell :is(.shipping-preparation,.shipping-history-panel) .shipping-preparation-queue-table .shipping-queue-review { display: flex; justify-content: center; width: 100%; max-width: none; min-height: 44px; font-size: 13px; }
+  .shipping-quotes-shell .shipping-cost-row-actions { justify-content: flex-end; gap: 12px; }
+  .shipping-quotes-shell .shipping-cost-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .shipping-quotes-shell .shipping-cost-metrics > div { padding: 14px 12px; }
+  .shipping-quotes-shell .shipping-cost-metrics strong { font-size: 20px; }
+  .shipping-quotes-shell .shipping-cost-daily-heading { flex-wrap: wrap; gap: 14px; }
+  .shipping-quotes-shell .shipping-cost-accuracy { display: block; width: 100%; max-width: none; text-align: left; padding: 12px; border-radius: 10px; background: #f8fafc; }
+  .shipping-quotes-shell .shipping-cost-accuracy > span { justify-content: flex-start; }
+  .shipping-quotes-shell .warehouse-workflow { padding: 15px; }
+  .shipping-quotes-shell .warehouse-steps button { padding: 9px 5px; }
+  .shipping-quotes-shell .warehouse-steps strong { font-size: 11px; }
+  .shipping-quotes-shell .warehouse-step-footer { position: static; flex-wrap: wrap; padding: 12px; gap: 12px; }
+  .shipping-quotes-shell .warehouse-footer-actions { flex: 1 1 100%; }
+  .shipping-quotes-shell .warehouse-footer-actions > button { flex: 1; font-size: 13px; }
+  .shipping-quotes-shell .warehouse-footer-actions > small { max-width: none; text-align: left; }
+  .shipping-quotes-shell .shipping-settings-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding-bottom: 8px; }
+  .shipping-quotes-shell .shipping-settings-tabs button { flex: 0 0 auto; width: auto; }
+  .shipping-quotes-shell .shipping-config-fields .field { max-width: 100%; }
+  .shipping-quotes-shell .shipping-mobile-records td:last-child { text-align: right; }
+  .shipping-quotes-shell .shipping-mobile-records td:last-child .shipping-packing-actions { justify-content: flex-end; }
+  .shipping-quotes-shell .shipping-mobile-records td:nth-child(5) { grid-column: 1 / -1; }
+  .shipping-quotes-shell .shipping-preparation-send { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .shipping-quotes-shell .shipping-preparation-send button { width: 100%; }
+  .shipping-modal-backdrop,.shipping-packing-modal-backdrop { padding: 10px; align-items: end; }
+  .shipping-modal-backdrop .shipping-modal-card,.shipping-packing-modal-backdrop .shipping-packing-modal {
+    width: 100%; max-width: 100%; max-height: calc(100dvh - 20px); padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+    margin: 0; border-radius: 20px; overscroll-behavior: contain;
+  }
+  :is(.shipping-modal-card,.shipping-packing-modal) :is(.modal-head,.shipping-packing-toolbar) { flex-wrap: wrap; gap: 10px; }
+  :is(.shipping-modal-card,.shipping-packing-modal) h2 { font-size: 20px; overflow-wrap: anywhere; }
+  .shipping-modal-card .shipping-preparation-send { display: grid; gap: 12px; }
+}
+@media screen and (max-width: 359px) {
+  .shipping-quotes-shell .admin-workspace { padding-inline: 8px; }
+  .shipping-quotes-shell .panel { padding: 12px; }
+  .shipping-quotes-shell :is(.shipping-detail-summary,.shipping-summary-grid) { grid-template-columns: minmax(0,1fr); }
+  .shipping-quotes-shell .shipping-cost-metrics strong { font-size: 17px; }
+}

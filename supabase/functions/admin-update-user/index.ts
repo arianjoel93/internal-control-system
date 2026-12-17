@@ -1,7 +1,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 type AdminModuleKey = 'supports' | 'inventory' | 'policies' | 'reports' | 'marketing' | 'forms' | 'shipping_quotes';
-type AdminUserRole = 'sales_agent' | 'manager' | 'marketing_agent' | 'support_agent' | 'purchase_agent' | 'owner';
+type AdminUserRole = 'logistics' | 'sales_agent' | 'manager' | 'marketing_agent' | 'support_agent' | 'purchase_agent' | 'owner';
 type VisibilityScope = 'all' | 'own';
 type ModulePermissionDraft = Record<AdminModuleKey, {
   can_access: boolean;
@@ -84,15 +84,6 @@ Deno.serve(async (req) => {
     const requestedEmail = String(body.email ?? targetEmail).trim().toLowerCase();
     if (!isValidEmail(requestedEmail)) {
       return jsonResponse({ error: 'Indica un correo válido para el usuario.' }, 400);
-    }
-    if (targetEmail === 'joeltrincadov@gmail.com') {
-      role = 'owner';
-      userType = 'owner';
-      isActive = true;
-      permissions = normalizePermissions(body.permissions, 'owner');
-    }
-    if (targetEmail === 'joeltrincadov@gmail.com' && requestedEmail !== targetEmail) {
-      return jsonResponse({ error: 'No se puede cambiar el correo del Propietario principal.' }, 409);
     }
 
     const { data: previousPermission, error: previousPermissionError } = await adminClient
@@ -190,7 +181,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function isOwner(adminClient: ReturnType<typeof createClient>, userId: string, email?: string | null) {
+async function isOwner(adminClient: ReturnType<typeof createClient>, userId: string, _email?: string | null) {
   const { data, error } = await adminClient
     .from('admin_module_permissions')
     .select('role, is_active')
@@ -198,12 +189,11 @@ async function isOwner(adminClient: ReturnType<typeof createClient>, userId: str
     .maybeSingle();
 
   if (error) throw error;
-  return (data?.role === 'owner' && data?.is_active !== false) ||
-    email?.trim().toLowerCase() === 'joeltrincadov@gmail.com';
+  return data?.role === 'owner' && data?.is_active === true;
 }
 
 function normalizeRole(value: unknown): AdminUserRole {
-  return value === 'sales_agent' ||
+  return value === 'logistics' || value === 'sales_agent' ||
     value === 'manager' ||
     value === 'marketing_agent' ||
     value === 'support_agent' ||
@@ -230,7 +220,8 @@ function normalizePermissions(value: unknown, role: AdminUserRole): ModulePermis
       [moduleKey]: {
         can_access: role === 'owner' ||
           (role === 'marketing_agent' && moduleKey === 'marketing') ||
-          (role === 'support_agent' && moduleKey === 'supports')
+          (role === 'support_agent' && moduleKey === 'supports') ||
+          (role === 'logistics' && moduleKey === 'shipping_quotes')
           ? true
           : Boolean(item.can_access),
         visibility_scope: role === 'owner'

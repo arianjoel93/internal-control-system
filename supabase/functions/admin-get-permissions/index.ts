@@ -48,7 +48,7 @@ Deno.serve(async (req) => {
 async function isOwner(
   adminClient: ReturnType<typeof createClient>,
   userId: string,
-  email?: string | null,
+  _email?: string | null,
 ) {
   const { data, error } = await adminClient
     .from('admin_module_permissions')
@@ -56,8 +56,7 @@ async function isOwner(
     .eq('user_id', userId)
     .maybeSingle();
   if (error) throw error;
-  return (data?.role === 'owner' && data?.is_active !== false) ||
-    email?.trim().toLowerCase() === 'joeltrincadov@gmail.com';
+  return data?.role === 'owner' && data?.is_active === true;
 }
 
 function jsonResponse(body: Record<string, unknown>, status = 200) {

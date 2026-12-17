@@ -1,3 +1,5 @@
+import {useUserDisplayName} from '../../lib/useUserDisplayName';
+import {UserName} from '../../components/UserName';
 import {
   type FormEvent,
   type ReactNode,
@@ -21,6 +23,7 @@ import {
   ListChecks,
   LogOut,
   Mail,
+  Megaphone,
   Plus,
   Printer,
   Search,
@@ -106,7 +109,6 @@ import {
   getCurrentModulePermission,
   getModulePermissions,
   getSupportMailerSettings,
-  isDesignatedOwnerEmail,
   isPermissionOwner,
   saveSupportMailerSettings,
   updateAdminUser,
@@ -116,11 +118,10 @@ import {
   type SupportMailerSettingsDraft,
 } from "./settingsService";
 
-// Módulos operativos bajo demanda; no cargar Reportes ni Marketing desde el panel.
-const InventoryDashboard = lazy(() => import("./InventoryDashboard").then((m) => ({ default: m.InventoryDashboard })));
-const PolicyDashboard = lazy(() => import("./PolicyDashboard").then((m) => ({ default: m.PolicyDashboard })));
-const ShippingQuotesDashboard = lazy(() => import("../shipping/ShippingQuotesDashboard").then((m) => ({ default: m.ShippingQuotesDashboard })));
-const FormsDashboard = lazy(() => import("../forms/FormsDashboard").then((m) => ({ default: m.FormsDashboard })));
+const InventoryDashboard = lazy(() => import("./InventoryDashboard").then(module => ({default:module.InventoryDashboard})));
+const PolicyDashboard = lazy(() => import("./PolicyDashboard").then(module => ({default:module.PolicyDashboard})));
+const ShippingQuotesDashboard = lazy(() => import("../shipping/ShippingQuotesDashboard").then(module => ({default:module.ShippingQuotesDashboard})));
+const FormsDashboard = lazy(() => import("../forms/FormsDashboard").then(module => ({default:module.FormsDashboard})));
 
 type AdminSection = "reports" | "register" | "manufacturers" | "events" | "agents";
 type AdminModule =
@@ -128,6 +129,8 @@ type AdminModule =
   | "supports"
   | "inventory"
   | "policies"
+  | "reports"
+  | "marketing"
   | "forms"
   | "shipping_quotes"
   | "settings";
@@ -136,6 +139,8 @@ type ModuleAccess = {
   supports: { can_access: boolean; visibility_scope: "all" | "own" };
   inventory: { can_access: boolean; visibility_scope: "all" | "own" };
   policies: { can_access: boolean; visibility_scope: "all" | "own" };
+  reports: { can_access: boolean; visibility_scope: "all" | "own" };
+  marketing: { can_access: boolean; visibility_scope: "all" | "own" };
   forms: { can_access: boolean; visibility_scope: "all" | "own" };
   shipping_quotes: { can_access: boolean; visibility_scope: "all" | "own" };
 };
@@ -170,6 +175,8 @@ function normalizeAdminModule(value: string | null): AdminModule | null {
     value === "supports" ||
     value === "inventory" ||
     value === "policies" ||
+    value === "reports" ||
+    value === "marketing" ||
     value === "forms" ||
     value === "shipping_quotes" ||
     value === "settings"
@@ -193,7 +200,7 @@ const sections: Array<{ id: AdminSection; label: string; icon: ReactNode }> = [
 ];
 
 export function AdminPage() {
-  return <AdminApp />;
+  return <Suspense fallback={<div className="page"><EmptyState title="Cargando módulo">Preparando la vista seleccionada...</EmptyState></div>}><AdminApp /></Suspense>;
 }
 
 function AdminApp() {
@@ -232,22 +239,25 @@ function AdminApp() {
 
 function AdminDashboard({ session }: { session: Session }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedModule = searchParams.get("module");
-  const activeModule = normalizeAdminModule(requestedModule) ?? "home";
-  const designatedOwner = isDesignatedOwnerEmail(session.user.email);
+  const activeModule =
+    normalizeAdminModule(searchParams.get("module")) ?? "home";
   const permissionsQuery = useQuery({
     queryKey: ["current-module-permissions", session.user.id],
     queryFn: () =>
-      getCurrentModulePermission(session.user.id, session.user.email),
-    enabled: !designatedOwner,
+      getCurrentModulePermission(session.user.id),
   });
-  const owner = designatedOwner || isPermissionOwner(permissionsQuery.data);
+  const owner = isPermissionOwner(permissionsQuery.data);
+  const currentRole: AdminUserRole = owner
+    ? "owner"
+    : getPermissionRole(permissionsQuery.data as AdminUserModulePermissions);
   const permissionActive = owner || permissionsQuery.data?.is_active !== false;
   const moduleAccess: ModuleAccess = owner
     ? {
         supports: { can_access: true, visibility_scope: "all" },
         inventory: { can_access: true, visibility_scope: "all" },
         policies: { can_access: true, visibility_scope: "all" },
+        reports: { can_access: true, visibility_scope: "all" },
+        marketing: { can_access: true, visibility_scope: "all" },
         forms: { can_access: true, visibility_scope: "all" },
         shipping_quotes: { can_access: true, visibility_scope: "all" },
       }
@@ -256,6 +266,8 @@ function AdminDashboard({ session }: { session: Session }) {
           supports: { can_access: false, visibility_scope: "all" },
           inventory: { can_access: false, visibility_scope: "all" },
           policies: { can_access: false, visibility_scope: "all" },
+          reports: { can_access: false, visibility_scope: "all" },
+          marketing: { can_access: false, visibility_scope: "all" },
           forms: { can_access: false, visibility_scope: "all" },
           shipping_quotes: { can_access: false, visibility_scope: "all" },
         }
@@ -272,6 +284,14 @@ function AdminDashboard({ session }: { session: Session }) {
             permissionsQuery.data,
             "policies",
           ),
+          reports: getModuleAccessFromPermission(
+            permissionsQuery.data,
+            "reports",
+          ),
+          marketing: getModuleAccessFromPermission(
+            permissionsQuery.data,
+            "marketing",
+          ),
           forms: getModuleAccessFromPermission(
             permissionsQuery.data,
             "forms",
@@ -281,10 +301,17 @@ function AdminDashboard({ session }: { session: Session }) {
             "shipping_quotes",
           ),
         };
+  // Archived modules retain their source and permissions but cannot mount or fetch.
+  moduleAccess.reports.can_access = false;
+  moduleAccess.marketing.can_access = false;
+  const canOpenReports = false;
+
   const visibleModule: AdminModule =
     (activeModule === "supports" && !moduleAccess.supports.can_access) ||
     (activeModule === "inventory" && !moduleAccess.inventory.can_access) ||
     (activeModule === "policies" && !moduleAccess.policies.can_access) ||
+    (activeModule === "reports" && !canOpenReports) ||
+    (activeModule === "marketing" && !moduleAccess.marketing.can_access) ||
     (activeModule === "forms" && !moduleAccess.forms.can_access) ||
     (activeModule === "shipping_quotes" && !moduleAccess.shipping_quotes.can_access) ||
     (activeModule === "settings" && !owner)
@@ -292,7 +319,7 @@ function AdminDashboard({ session }: { session: Session }) {
       : activeModule;
 
   useEffect(() => {
-    if (visibleModule === activeModule && (!requestedModule || requestedModule === activeModule)) {
+    if (visibleModule === activeModule) {
       return;
     }
 
@@ -301,7 +328,6 @@ function AdminDashboard({ session }: { session: Session }) {
         const nextParams = new URLSearchParams(currentParams);
         if (visibleModule === "home") {
           nextParams.delete("module");
-          nextParams.delete("reportsSection");
         } else {
           nextParams.set("module", visibleModule);
         }
@@ -309,7 +335,7 @@ function AdminDashboard({ session }: { session: Session }) {
       },
       { replace: true },
     );
-  }, [activeModule, requestedModule, setSearchParams, visibleModule]);
+  }, [activeModule, setSearchParams, visibleModule]);
 
   function openModule(module: AdminModule) {
     setSearchParams((currentParams) => {
@@ -323,15 +349,16 @@ function AdminDashboard({ session }: { session: Session }) {
     });
   }
 
-  function withModuleLoading(content: ReactNode) {
-    return (
-      <Suspense fallback={<div className="page">Cargando módulo...</div>}>
-        {content}
-      </Suspense>
-    );
+  function openReportsModule() {
+    setSearchParams((currentParams) => {
+      const nextParams = new URLSearchParams(currentParams);
+      nextParams.set("module", "reports");
+      if (nextParams.get("reportsSection") === "purchases") nextParams.set("reportsSection", "executive");
+      return nextParams;
+    });
   }
 
-  if (!designatedOwner && permissionsQuery.isLoading) {
+  if (permissionsQuery.isLoading) {
     return (
       <div className="page">
         <EmptyState title="Cargando permisos">
@@ -341,7 +368,7 @@ function AdminDashboard({ session }: { session: Session }) {
     );
   }
 
-  if (!designatedOwner && permissionsQuery.isError) {
+  if (permissionsQuery.isError) {
     return (
       <div className="page permission-error-page">
         <EmptyState title="No se pudieron cargar tus permisos">
@@ -362,108 +389,120 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (visibleModule === "home") {
-    return withModuleLoading(
+    return (
       <ModuleHub
         session={session}
         moduleAccess={moduleAccess}
+        canOpenReports={canOpenReports}
         canOpenSettings={owner}
         onOpenSupports={() => openModule("supports")}
         onOpenInventory={() => openModule("inventory")}
         onOpenPolicies={() => openModule("policies")}
+        onOpenReports={openReportsModule}
+        onOpenMarketing={() => openModule("marketing")}
         onOpenForms={() => openModule("forms")}
         onOpenShippingQuotes={() => openModule("shipping_quotes")}
         onOpenSettings={() => openModule("settings")}
-      />,
+      />
     );
   }
 
   if (visibleModule === "inventory" && moduleAccess.inventory.can_access) {
-    return withModuleLoading(
+    return (
       <InventoryDashboard
         session={session}
         onOpenHub={() => openModule("home")}
-      />,
+      />
     );
   }
 
   if (visibleModule === "policies" && moduleAccess.policies.can_access) {
-    return withModuleLoading(
+    return (
       <PolicyDashboard
         session={session}
         onOpenHub={() => openModule("home")}
-      />,
+      />
     );
   }
 
   if (visibleModule === "forms" && moduleAccess.forms.can_access) {
-    return withModuleLoading(
+    return (
       <FormsDashboard
         session={session}
         visibilityScope={moduleAccess.forms.visibility_scope}
         onOpenHub={() => openModule("home")}
-      />,
+      />
     );
   }
 
   if (visibleModule === "shipping_quotes" && moduleAccess.shipping_quotes.can_access) {
-    return withModuleLoading(
+    return (
       <ShippingQuotesDashboard
         session={session}
         onOpenHub={() => openModule("home")}
-      />,
+      />
     );
   }
 
   if (visibleModule === "settings" && owner) {
-    return withModuleLoading(
+    return (
       <SettingsDashboard
         session={session}
         onOpenHub={() => openModule("home")}
-      />,
+      />
     );
   }
 
   if (!moduleAccess.supports.can_access) {
-    return withModuleLoading(
+    return (
       <ModuleHub
         session={session}
         moduleAccess={moduleAccess}
+        canOpenReports={canOpenReports}
         canOpenSettings={owner}
         onOpenSupports={() => openModule("supports")}
         onOpenInventory={() => openModule("inventory")}
         onOpenPolicies={() => openModule("policies")}
+        onOpenReports={openReportsModule}
+        onOpenMarketing={() => openModule("marketing")}
         onOpenForms={() => openModule("forms")}
         onOpenShippingQuotes={() => openModule("shipping_quotes")}
         onOpenSettings={() => openModule("settings")}
-      />,
+      />
     );
   }
 
-  return withModuleLoading(
+  return (
     <SupportAdminDashboard
       session={session}
       onOpenHub={() => openModule("home")}
-    />,
+    />
   );
 }
 
 function ModuleHub({
   session,
   moduleAccess,
+  canOpenReports,
   canOpenSettings,
   onOpenSupports,
   onOpenInventory,
   onOpenPolicies,
+  onOpenReports,
+  onOpenMarketing,
   onOpenForms,
   onOpenShippingQuotes,
   onOpenSettings,
 }: {
   session: Session;
   moduleAccess: ModuleAccess;
+  canOpenReports: boolean;
   canOpenSettings: boolean;
   onOpenSupports: () => void;
   onOpenInventory: () => void;
   onOpenPolicies: () => void;
+  onOpenReports: () => void;
+  onOpenMarketing: () => void;
   onOpenForms: () => void;
   onOpenShippingQuotes: () => void;
   onOpenSettings: () => void;
@@ -472,6 +511,8 @@ function ModuleHub({
     moduleAccess.supports.can_access ||
     moduleAccess.inventory.can_access ||
     moduleAccess.policies.can_access ||
+    canOpenReports ||
+    moduleAccess.marketing.can_access ||
     moduleAccess.forms.can_access ||
     moduleAccess.shipping_quotes.can_access ||
     canOpenSettings;
@@ -486,7 +527,7 @@ function ModuleHub({
           <img src="/tectronic-logo.png" alt="Tectronic" />
           <div>
             <strong>Corporación Tectronic</strong>
-            <small>{session.user.email}</small>
+            <small><UserName email={session.user.email} name={session.user.user_metadata?.full_name}/></small>
           </div>
         </div>
         <button
@@ -534,6 +575,30 @@ function ModuleHub({
                 <FileText size={34} />
               </span>
               <strong>Pólizas</strong>
+            </button>
+          ) : null}
+          {canOpenReports ? (
+            <button
+              type="button"
+              className="module-tile"
+              onClick={onOpenReports}
+            >
+              <span className="module-icon reports-module">
+                <BarChart3 size={34} />
+              </span>
+              <strong>Reportes</strong>
+            </button>
+          ) : null}
+          {moduleAccess.marketing.can_access ? (
+            <button
+              type="button"
+              className="module-tile"
+              onClick={onOpenMarketing}
+            >
+              <span className="module-icon marketing-module">
+                <Megaphone size={34} />
+              </span>
+              <strong>Marketing</strong>
             </button>
           ) : null}
           {moduleAccess.forms.can_access ? (
@@ -677,6 +742,7 @@ function SettingsDashboard({
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["module-permissions"] });
+      void queryClient.invalidateQueries({queryKey:["user-display-name"]});
       queryClient.invalidateQueries({
         queryKey: ["current-module-permissions"],
       });
@@ -700,15 +766,16 @@ function SettingsDashboard({
   });
   const createUserMutation = useMutation({
     mutationFn: createAdminUser,
-    onSuccess: (createdUser) => {
+    onSuccess: (_createdUser, variables) => {
       queryClient.invalidateQueries({ queryKey: ["module-permissions"] });
+      void queryClient.invalidateQueries({queryKey:["user-display-name"]});
       queryClient.invalidateQueries({
         queryKey: ["current-module-permissions"],
       });
       setCreateUserModalOpen(false);
       setResultModal({
         title: "Usuario creado",
-        message: `El usuario ${createdUser.email} se creó con éxito y ya puede iniciar sesión.`,
+        message: `El usuario ${variables.full_name?.trim() || 'sin nombre'} se creó con éxito y ya puede iniciar sesión.`,
         tone: "success",
       });
     },
@@ -725,8 +792,9 @@ function SettingsDashboard({
   });
   const deleteUserMutation = useMutation({
     mutationFn: deleteAdminUser,
-    onSuccess: (deletedUser) => {
+    onSuccess: (deletedUser, permission) => {
       queryClient.invalidateQueries({ queryKey: ["module-permissions"] });
+      void queryClient.invalidateQueries({queryKey:["user-display-name"]});
       queryClient.invalidateQueries({
         queryKey: ["current-module-permissions"],
       });
@@ -736,7 +804,7 @@ function SettingsDashboard({
       }
       setResultModal({
         title: "Usuario eliminado",
-        message: `El usuario ${deletedUser.email} se eliminó correctamente.`,
+        message: `El usuario ${permission.full_name?.trim() || 'sin nombre'} se eliminó correctamente.`,
         tone: "success",
       });
     },
@@ -815,7 +883,7 @@ function SettingsDashboard({
     if (
       !selectedPermission ||
       !activePermissionDraft ||
-      (role !== "marketing_agent" && role !== "support_agent")
+      (role !== "marketing_agent" && role !== "support_agent" && role !== "logistics")
     )
       return;
     setDraftPermissionId(selectedPermission.id);
@@ -981,8 +1049,8 @@ function SettingsDashboard({
                           onClick={() => selectPermission(permission)}
                         >
                           <td>
-                            <strong>{permission.email}</strong>
-                            <small>{permission.user_id}</small>
+                            <strong>{permission.full_name??'Usuario sin nombre'}</strong>
+
                           </td>
                           <td>
                             <div className="permission-role-summary">
@@ -1013,7 +1081,7 @@ function SettingsDashboard({
                                   event.stopPropagation();
                                   selectPermission(permission);
                                 }}
-                                aria-label={`Ver permisos de ${permission.email}`}
+                                aria-label={`Ver permisos de ${permission.full_name??'Usuario sin nombre'}`}
                                 title="Ver permisos"
                               >
                                 <Eye size={16} />
@@ -1025,7 +1093,7 @@ function SettingsDashboard({
                                   event.stopPropagation();
                                   selectPermission(permission);
                                 }}
-                                aria-label={`Editar permisos de ${permission.email}`}
+                                aria-label={`Editar permisos de ${permission.full_name??'Usuario sin nombre'}`}
                                 title="Editar permisos"
                               >
                                 <Edit2 size={16} />
@@ -1039,7 +1107,7 @@ function SettingsDashboard({
                                   deleteUserMutation.reset();
                                   setDeleteTarget(permission);
                                 }}
-                                aria-label={`Eliminar usuario ${permission.email}`}
+                                aria-label={`Eliminar usuario ${permission.full_name??'Usuario sin nombre'}`}
                                 title={owner ? "Los propietarios no se eliminan desde aquí" : "Eliminar usuario"}
                               >
                                 <Trash2 size={16} />
@@ -1060,7 +1128,7 @@ function SettingsDashboard({
                         <span className="inventory-category">
                           {selectedOwner ? "Propietario" : "Usuario"}
                         </span>
-                        <h3>{selectedPermission.email}</h3>
+                        <h3>{selectedPermission.full_name??'Usuario sin nombre'}</h3>
                         <p>
                           Activa solamente los módulos que este usuario puede
                           ver en el panel.
@@ -1165,7 +1233,7 @@ function SettingsDashboard({
       </main>
       {selectedPermission && activePermissionDraft ? (
         <Modal
-          title={`Permisos de ${selectedPermission.email}`}
+          title={`Permisos de ${selectedPermission.full_name??'Usuario sin nombre'}`}
           onClose={cancelChanges}
           size="wide"
         >
@@ -1175,7 +1243,7 @@ function SettingsDashboard({
                 <span className="inventory-category">
                   {selectedOwner ? "Propietario" : "Usuario"}
                 </span>
-                <h3>{selectedPermission.email}</h3>
+                <h3>{selectedPermission.full_name??'Usuario sin nombre'}</h3>
                 <p>
                   Actualiza el tipo de usuario, cambia su contraseña o ajusta
                   sus permisos por módulo.
@@ -1199,8 +1267,7 @@ function SettingsDashboard({
                   value={editingEmail}
                   onChange={(event) => setEditingEmail(event.target.value)}
                   disabled={
-                    savePermissionMutation.isPending ||
-                    isDesignatedOwnerEmail(selectedPermission.email)
+                    savePermissionMutation.isPending
                   }
                   placeholder="usuario@tectronic.mx"
                   required
@@ -1355,7 +1422,7 @@ function SettingsDashboard({
               <Trash2 size={26} />
             </span>
             <p>
-              ¿Seguro que deseas eliminar a <strong>{deleteTarget.email}</strong>?
+              ¿Seguro que deseas eliminar a <strong>{deleteTarget.full_name??'Usuario sin nombre'}</strong>?
               Esta acción quitará su acceso al sistema y sus permisos guardados.
             </p>
             {deleteUserMutation.error ? (
@@ -1937,6 +2004,7 @@ function SupportAdminDashboard({
   const [selectedSupport, setSelectedSupport] =
     useState<SupportCaseWithEvents | null>(null);
   const queryClient = useQueryClient();
+  const currentUserName=useUserDisplayName(session.user.email,session.user.user_metadata.full_name);
 
   const manufacturersQuery = useQuery({
     queryKey: ["manufacturers"],
@@ -2171,9 +2239,7 @@ function SupportAdminDashboard({
         {activeSection === "reports" ? <SupportReports
             accountId={session.user.id}
             agentName={
-              (typeof session.user.user_metadata.full_name === "string" && session.user.user_metadata.full_name.trim()) ||
-              session.user.email ||
-              "Agente sin nombre"
+              currentUserName || "Agente sin nombre"
             }
           /> : null}
 

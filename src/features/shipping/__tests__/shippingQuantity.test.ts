@@ -95,7 +95,7 @@ test('unidades por pieza mantienen el comportamiento anterior', () => {
   assert.equal(resolveShippingQuantity(roll({ sku: 'RIBBON-01', uom: 'Piezas', quantity: 4 })).physicalQuantity, 4);
 });
 
-test('retira embalaje adicional si la caja térmica cerrada queda sola', () => {
+test('una caja térmica sola conserva su empaque propio sin tara exterior innecesaria', () => {
   const lines = [thermal()];
   const box = { id: 'large', name: 'Grande', internal_code: 'G', is_active: true, sort_order: 1,
     length: 100, width: 100, height: 100, empty_weight: 1, max_weight: 100,

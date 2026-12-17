@@ -1,3 +1,4 @@
+import {UserName} from '../../components/UserName';
 import { type FormEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -912,7 +913,7 @@ function InventoryMovementBatchesTable({
               <td>{formatQuantity(movement.total_quantity)}</td>
               <td>{movementWarehouseLabel(movement, warehouses)}</td>
               <td>{movement.reason ?? movement.reference ?? '-'}</td>
-              <td>{movement.created_by_email ?? '-'}</td>
+              <td><UserName email={movement.created_by_email}/></td>
             </tr>
           ))}
         </tbody>

@@ -1,8 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {getCurrentModulePermission} from '../admin/settingsService';
+import {shippingPollingOptions} from './shippingQueryPolicy';
+import {ShippingPackingNotice} from './ShippingPackingNotice';
+import {isServicePackingLine} from '../../../supabase/functions/_shared/shipping-packing';
+import './shippingHistoryMap.css';
+import {shippingHistoryDates,type ShippingHistoryPeriod} from './shippingHistoryDates';
+import {ShippingQuotePackages} from './ShippingQuotePackages';
+import {UserName} from '../../components/UserName';
+import {ShippingLogisticsHistory} from './ShippingLogisticsHistory';
+import './shippingRefinements.css';
+import './shippingMobile.css';
+import './shippingOrderSearch.css';
+import './shippingRatesCompact.css';
+import {ShippingInfo} from './ShippingInfo';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Session } from '@supabase/supabase-js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  MapPin,
+  UserRound,
+  Package,
+  Coins,
+  CircleDollarSign,
+  SlidersHorizontal,
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
@@ -31,6 +51,7 @@ import { SidebarUserFooter } from '../admin/SidebarUserFooter';
 import { fetchUsdMxnExchangeRate, type ExchangeRateResult } from '../admin/calculatorService';
 import {
   createShippingQuote,
+  getShippingPreparationCount,
   getShippingBootstrap,
   getShippingQuote,
   importShippingProductDimensions,
@@ -57,11 +78,17 @@ import { applyHeightCuts, mapPackingToShipment, DEFAULT_PACKING_ENGINE,
 import { FEDEX_VOLUMETRIC_DIVISOR_CM3_PER_KG } from './packingConstants';
 import { ShippingProductInputs, ShippingPackingWorkspace, PhysicalRulesFields } from './ShippingPackingWorkspace';
 import { ShippingPackagingSettings } from './ShippingPackagingSettings';
+import {ShippingSavedPackingViewer} from './ShippingSavedPackingViewer';
+import {ShippingPreparationQueue,SendToLogistics} from './ShippingPreparation';
 import { buildPackingPreview, packingInputKey } from './packingPreview';
 import { catalogStatus, normalizeLogisticsMetadata, type LogisticsMetadata } from '../../../supabase/functions/_shared/shipping-catalog';
 import { ShippingLogisticsFields } from './ShippingLogisticsFields';
 
-type ShippingSection = 'new' | 'history' | 'settings';
+const ShippingRouteMap = lazy(() => import('./ShippingRouteMap'));
+const ShippingHistoryMap = lazy(() => import('./ShippingHistoryMap'));
+
+
+type ShippingSection = 'new' | 'history' | 'settings' | 'preparation' | 'logisticsHistory';
 type TemporaryLogisticsOverride = Partial<ShippingOrderLine> & {
   lengthCm: number | null;
   widthCm: number | null;
@@ -96,15 +123,22 @@ const defaultDestination = {
 
 export function ShippingQuotesDashboard({ session, onOpenHub }: ShippingQuotesDashboardProps) {
   const queryClient = useQueryClient();
-  const [activeSection, setActiveSection] = useState<ShippingSection>('new');
+  const [sectionChoice, setActiveSection] = useState<ShippingSection|null>(null);
   const [selectedQuoteId, setSelectedQuoteId] = useState<string | null>(null);
   const bootstrapQuery = useQuery({
     queryKey: ['shipping-quotes-bootstrap', session.user.id],
     queryFn: getShippingBootstrap,
   });
+  const permissionsQuery=useQuery({queryKey:['current-module-permissions',session.user.id],queryFn:()=>getCurrentModulePermission(session.user.id)});
   const bootstrap = bootstrapQuery.data;
   const isAdmin = Boolean(bootstrap?.access.isAdmin);
   const canUse = Boolean(bootstrap?.access.canAccess);
+  const canPrepare=Boolean(bootstrap?.access.canPrepare);
+  const canViewHistory=bootstrap?.access.canViewHistory??canUse;
+  const requestedSection=sectionChoice??(canPrepare?'preparation':'new');
+  const activeSection=(requestedSection==='history'&&!canViewHistory)||(requestedSection==='settings'&&!isAdmin)||((requestedSection==='preparation'||requestedSection==='logisticsHistory')&&!canPrepare)?(canPrepare?'preparation':'new'):requestedSection;
+  const pendingQuery=useQuery({queryKey:['shipping-preparations','pending-count',session.user.id],queryFn:getShippingPreparationCount,enabled:canUse&&canPrepare,...shippingPollingOptions});
+  const pendingCount=pendingQuery.data?.count??0;
 
   function openSection(section: ShippingSection) {
     setSelectedQuoteId(null);
@@ -121,14 +155,16 @@ export function ShippingQuotesDashboard({ session, onOpenHub }: ShippingQuotesDa
           </button>
         </div>
         <nav className="admin-nav" aria-label="Secciones del cotizador de envíos">
+          {bootstrap?.access.canPrepare?<button className={activeSection==='preparation'?'active':undefined} type="button" onClick={()=>openSection('preparation')}><Truck size={18}/>Preparación de envíos{pendingCount>0?<span className="shipping-sidebar-count" aria-label={`${pendingCount} envíos pendientes`}>{pendingCount>99?'99+':pendingCount}</span>:null}</button>:null}
           <button className={activeSection === 'new' ? 'active' : undefined} type="button" onClick={() => openSection('new')}>
             <PackagePlus size={18} />
             Nueva Cotización
           </button>
-          <button className={activeSection === 'history' ? 'active' : undefined} type="button" onClick={() => openSection('history')}>
+          {canPrepare?<button className={activeSection==='logisticsHistory'?'active':undefined} type="button" onClick={()=>openSection('logisticsHistory')}><CircleDollarSign size={18}/>Costos de envíos</button>:null}
+          {canViewHistory?<button className={activeSection === 'history' ? 'active' : undefined} type="button" onClick={() => openSection('history')}>
             <ClipboardList size={18} />
-            Historial
-          </button>
+            Historial de cotizaciones
+          </button>:null}
           {isAdmin ? (
             <button className={activeSection === 'settings' ? 'active' : undefined} type="button" onClick={() => openSection('settings')}>
               <Settings size={18} />
@@ -144,22 +180,6 @@ export function ShippingQuotesDashboard({ session, onOpenHub }: ShippingQuotesDa
 
       <main className="admin-workspace shipping-quotes-workspace">
         <section className="admin-section shipping-quotes-section">
-          <div className="admin-section-head">
-            <div>
-              <p className="eyebrow">FedEx Rate + Transit Times</p>
-              <h2>Cotizador de Envíos</h2>
-              <p className="shipping-quotes-muted">
-                Tarifas estimadas, servicios disponibles y tiempos de entrega desde FedEx.
-              </p>
-            </div>
-            <div className="shipping-status-strip">
-              {bootstrap?.config?.environment === 'SANDBOX' ? <span>FedEx Sandbox</span> : null}
-              <span className={bootstrap?.config?.is_active ? 'success' : 'warning'}>
-                {bootstrap?.config?.is_active ? 'Activo' : 'Pendiente de configuración'}
-              </span>
-            </div>
-          </div>
-
           {bootstrapQuery.isLoading ? (
             <article className="panel">
               <EmptyState title="Cargando cotizador">Consultando configuración segura de FedEx...</EmptyState>
@@ -186,6 +206,7 @@ export function ShippingQuotesDashboard({ session, onOpenHub }: ShippingQuotesDa
                 config={bootstrap.config}
                 packageTypes={bootstrap.packageTypes}
                 isAdmin={isAdmin}
+                simplifyForSales={!isAdmin&&permissionsQuery.data?.role==='sales_agent'}
                 onOpenSettings={() => openSection('settings')}
                 onQuoted={() => {
                   queryClient.invalidateQueries({ queryKey: ['shipping-quotes-history'] });
@@ -194,7 +215,9 @@ export function ShippingQuotesDashboard({ session, onOpenHub }: ShippingQuotesDa
             </div>
           ) : null}
 
-          {bootstrap && canUse && activeSection === 'history' ? (
+          {bootstrap && canUse && activeSection==='preparation' && bootstrap.access.canPrepare?<ShippingPreparationQueue/>:null}
+          {bootstrap && canUse && canPrepare && activeSection==='logisticsHistory'?<ShippingLogisticsHistory/>:null}
+          {bootstrap && canUse && canViewHistory && activeSection === 'history' ? (
             <HistorySection
               viewAll={bootstrap.access.viewAll}
               selectedQuoteId={selectedQuoteId}
@@ -221,12 +244,14 @@ function NewShippingQuoteSection({
   config,
   packageTypes,
   isAdmin,
+  simplifyForSales = false,
   onOpenSettings,
   onQuoted,
 }: {
   config: Awaited<ReturnType<typeof getShippingBootstrap>>['config'];
   packageTypes: ShippingPackageType[];
   isAdmin: boolean;
+  simplifyForSales?: boolean;
   onOpenSettings: () => void;
   onQuoted: () => void;
 }) {
@@ -237,6 +262,7 @@ function NewShippingQuoteSection({
   const [lineOverrides, setLineOverrides] = useState<Record<number, TemporaryLogisticsOverride>>({});
   const [packageMessage, setPackageMessage] = useState<string | null>(null);
   const engine = config?.packing_engine ?? DEFAULT_PACKING_ENGINE;
+  const localSolPreview = Boolean(config?.packing_engine_local_preview && engine === 'SOL_1_1');
   const queryClient = useQueryClient();
   const [packingStrategy, setPackingStrategy] = useState<PackingStrategy>(() => engine === 'SOL_1_1' ? 'BALANCED' : 'MIN_PACKAGES');
   useEffect(() => {
@@ -252,6 +278,7 @@ function NewShippingQuoteSection({
     message: '',
   });
   const finalPackagingAdjustment = getFinalPackagingAdjustment(config);
+  const mapExchangeRate = useShippingExchangeRate();
   const effectiveOrderLines = useMemo(
     () => orderResult?.lines.map((line) => applyTemporaryLogisticsOverride(line, lineOverrides[line.lineId])) ?? [],
     [lineOverrides, orderResult?.lines],
@@ -304,6 +331,7 @@ function NewShippingQuoteSection({
   });
   const quoteMutation = useMutation({
     mutationFn: (inputKey: string) => {
+      if (localSolPreview) throw new Error('Sol está en prueba local. No se enviará una cotización a FedEx hasta habilitar el motor en el servidor.');
       if (inputKey !== currentInputKey) throw new Error('La distribución cambió. Revisa los paquetes antes de cotizar.');
       return createShippingQuote({
         destination: {
@@ -343,6 +371,7 @@ function NewShippingQuoteSection({
   });
   function continueToRates() {
     setQuoteStep('rates');
+    if (localSolPreview) return;
     if (packing.plan?.status !== 'READY_FOR_QUOTE' || prepared.errors.length || !packages.length || displayedQuote || quoteRequestRef.current || lastAutoQuoteRef.current === currentInputKey) return;
     lastAutoQuoteRef.current = currentInputKey;
     quoteRequestRef.current = currentInputKey;
@@ -368,6 +397,8 @@ function NewShippingQuoteSection({
   return (
     <div className={`shipping-quote-grid shipping-wizard-grid is-${quoteStep}`}>
       <header className="shipping-wizard-header"><div><span className="shipping-wizard-eyebrow">NUEVA COTIZACIÓN</span><h2>Prepara tu envío</h2><p>{orderResult ? `${orderResult.order.name} · ${shippableOrderLines.length} producto(s) para envío` : 'Selecciona los productos, revisa el embalaje y consulta las tarifas.'}</p></div><span className="shipping-wizard-badge">{displayedQuote ? 'Cotización disponible' : 'En preparación'}</span></header>
+      {localSolPreview ? <p className="shipping-filter-note" role="status">Motor Sol en prueba local: puedes revisar la distribución y pesos, pero las tarifas y envíos reales requieren habilitar Sol en el servidor.</p> : null}
+      {packing.error ? <ShippingPackingNotice message={packing.error} onReview={()=>setQuoteStep('products')}/> : null}
       <nav className="shipping-wizard-tabs" role="tablist" aria-label="Pasos de nueva cotización">{([
         ['products','1. Productos'], ['packing','2. Embalaje'], ['rates','3. Tarifas'],
       ] as const).map(([step,label]) => <button key={step} type="button" role="tab" id={`shipping-step-${step}`} aria-controls={`shipping-step-panel-${step}`} aria-selected={quoteStep===step} tabIndex={quoteStep===step?0:-1}
@@ -379,14 +410,14 @@ function NewShippingQuoteSection({
           const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;
           buttons[next]?.focus();buttons[next]?.click();
         }}>{label}</button>)}</nav>
-      <div className="shipping-wizard-actions shipping-wizard-top-actions">
+      <div className="shipping-wizard-actions shipping-wizard-top-actions" hidden={quoteStep==='rates'}>
         {quoteStep==='products'?<button type="button" disabled={!orderResult} onClick={()=>setQuoteStep('packing')}>Continuar a embalaje →</button>:quoteStep==='packing'?<><button type="button" className="secondary-button" onClick={()=>setQuoteStep('products')}>← Volver a productos</button><button type="button" disabled={packing.plan?.status!=='READY_FOR_QUOTE'||quoteMutation.isPending} onClick={continueToRates}>{quoteMutation.isPending?'Consultando tarifas...':'Continuar y cotizar →'}</button></>:<button type="button" className="secondary-button" onClick={()=>setQuoteStep('packing')}>← Revisar embalaje</button>}
       </div>
       <article className="panel shipping-quote-form-panel" hidden={quoteStep==='packing'}>
         <div className="panel-header">
           <div>
             {/* <h2>Nueva Cotización de Envío</h2> */}
-            <p>Origen predeterminado: Corporación Tectronic, {formatAddress(config)}</p>
+            <p className="shipping-origin-address"><MapPin size={16} aria-hidden="true"/><span>Corporación Tectronic, {formatAddress(config)}</span></p>
           </div>
           <Truck size={24} />
         </div>
@@ -399,25 +430,25 @@ function NewShippingQuoteSection({
                 {/* <p>Captura el número de cotización u orden para crear paquetes editables desde sus productos.</p> */}
               </div>
             </div>
-            <label className="field">
-              {/* <span>Cotización / Orden Odoo</span> */}
-              <div className="shipping-postal-row">
+            <form className="shipping-order-search" role="search" aria-label="Buscar orden de Odoo" onSubmit={(event) => {
+              event.preventDefault();
+              if (!lookupOrderMutation.isPending && orderNumber.trim()) lookupOrderMutation.mutate(orderNumber.trim());
+            }} aria-busy={lookupOrderMutation.isPending}>
+                <Search size={19} className="shipping-order-search-icon" aria-hidden="true" />
                 <input
+                  aria-label="Número de cotización u orden de Odoo"
                   value={orderNumber}
                   placeholder="Ej. S57608"
                   onChange={(event) => setOrderNumber(event.target.value)}
                 />
                 <button
-                  type="button"
-                  className="secondary-button"
+                  type="submit"
                   disabled={lookupOrderMutation.isPending || !orderNumber.trim()}
-                  onClick={() => lookupOrderMutation.mutate(orderNumber.trim())}
                 >
                   {lookupOrderMutation.isPending ? <RefreshCw size={16} className="spin-icon" /> : <Search size={16} />}
                   {lookupOrderMutation.isPending ? 'Buscando...' : 'Buscar'}
                 </button>
-              </div>
-            </label>
+            </form>
             {lookupOrderMutation.error ? <p className="form-error">{lookupOrderMutation.error.message}</p> : null}
             {orderResult ? (
               <div className="shipping-order-panel">
@@ -425,11 +456,11 @@ function NewShippingQuoteSection({
                   {/* <Metric label="Orden" value={orderResult.order.name} /> */}
                   {/* <Metric label="Estado" value={orderResult.order.state} /> */}
                   <Metric label="Cliente" value={orderResult.destination.name ?? 'Sin nombre'} />
-                  <Metric label="Total" value={formatMoney(orderResult.order.amountTotal, orderResult.order.currencyCode ?? 'MXN')} />
+                  {!simplifyForSales?<Metric label="Total" value={formatMoney(orderResult.order.amountTotal, orderResult.order.currencyCode ?? 'MXN')} />:null}
 
                   <Metric label="C.P" value={destination.postalCode} />
-                  <Metric label="Colonia" value={destination.neighborhood} />
-                  <Metric label="Ciudad" value={destination.city} />
+                  {!simplifyForSales?<Metric label="Colonia" value={destination.neighborhood} />:null}
+                  {!simplifyForSales?<Metric label="Ciudad" value={destination.city} />:null}
                   <Metric label="Estado" value={destination.stateOrProvinceCode} />
                 </div>
                 <div className="shipping-order-mini-status">
@@ -445,18 +476,44 @@ function NewShippingQuoteSection({
               </div>
             ) : null}
           </div>
-          {orderResult ? <ShippingProductInputs lines={shippableOrderLines} isAdmin={isAdmin} onChange={line => {
+          {orderResult ? <ShippingProductInputs lines={shippableOrderLines} isAdmin={isAdmin} simplifyForSales={simplifyForSales} onChange={line => {
             setLineOverrides(current => ({...current, [line.lineId]: line})); setPackingEdits(null); setQuote(null);
           }} /> : null}
           <div className="shipping-wizard-actions"><button type="button" disabled={!orderResult} onClick={()=>setQuoteStep('packing')}>Continuar a embalaje →</button></div>
           </div>
-          {packing.error ? <p className="form-error">{packing.error}</p> : null}
           {packageMessage ? <p className="form-error">{packageMessage}</p> : null}
           {postalLookup.status === 'error' ? <p className="form-error">{postalLookup.message}</p> : null}
           {quoteMutation.error ? <p className="form-error">{quoteMutation.error.message}</p> : null}
           <article className="panel shipping-rate-panel" id="shipping-step-panel-rates" role="tabpanel" aria-labelledby="shipping-step-rates" hidden={quoteStep!=='rates'}>
-          <div className="panel-header">
-            <h2>Resultados</h2>
+          <div className="shipping-rates-overview">
+            <div className="shipping-rates-route"><MapPin size={22} aria-hidden="true"/><div><small>Origen y destino</small><strong>{config.origin_city || config.origin_postal_code || 'Origen'} <span aria-hidden="true">→</span> {destination.city || destination.postalCode || 'Destino pendiente'}</strong></div></div>
+            <div className="shipping-rates-fact"><Package size={18} aria-hidden="true"/><strong>{summary.packageCount} {summary.packageCount===1?'paquete':'paquetes'}</strong></div>
+            <div className="shipping-rates-fact"><span><strong>{formatNumber(summary.actualWeight)} kg</strong> reales</span></div>
+            <div className="shipping-rates-fact"><span><strong>{formatNumber(summary.billableWeight)} kg</strong> facturables</span></div>
+            <ShippingInfo label="Detalles de peso y empaque"><p>Corporación Tectronic, {formatAddress(config)}</p><p>Destino: {destination.city || 'Ciudad pendiente'}, {destination.postalCode || 'C.P. pendiente'}</p><div className="shipping-summary-grid compact">
+              <Metric label="Volumétrico base" value={`${formatNumber(summary.baseVolumetricWeight)} kg`} />
+              <Metric label="Vol. adicional empaque" value={`+${formatNumber(finalPackagingAdjustment.extraVolumetricWeightKg)} kg`} />
+              <Metric label="Volumétrico total" value={`${formatNumber(summary.volumetricWeight)} kg`} />
+              <Metric label="Materia prima de empaque" value={formatMoney(finalPackagingAdjustment.materialCostMxn,'MXN')} />
+            </div></ShippingInfo>
+            <button type="button" className="secondary-button" onClick={()=>setQuoteStep('packing')}>Revisar embalaje</button>
+          </div>
+          <form id="shipping-requote-form" className="shipping-rates-requote" onSubmit={(event) => {
+          event.preventDefault();
+          if (localSolPreview || quoteMutation.isPending || !packages.length || prepared.errors.length || packing.plan?.status !== 'READY_FOR_QUOTE') {
+            return;
+          }
+          if (quoteRequestRef.current) return;
+          quoteRequestRef.current = currentInputKey;
+          quoteMutation.mutate(currentInputKey);
+        }}>
+            <span className="shipping-rates-submit-slot">          <button type="submit" disabled={localSolPreview || quoteMutation.isPending || prepared.errors.length > 0 || !packages.length || packing.plan?.status !== 'READY_FOR_QUOTE'}>
+            {quoteMutation.isPending ? <RefreshCw size={16} className="spin-icon" /> : <Truck size={16} />}
+            {quoteMutation.isPending ? 'Consultando tarifas...' : 'Cotizar con FedEx'}
+          </button></span>
+          </form>
+          <div className="panel-header shipping-rates-title">
+            <h2><Truck size={22} aria-hidden="true"/> Servicios y tarifas</h2>
             <span>{displayedQuote?.rates.length ?? 0} servicios</span>
           </div>
           {isAdmin ? <label className="shipping-free-shipping-toggle">
@@ -469,7 +526,11 @@ function NewShippingQuoteSection({
           </label> : null}
           {displayedQuote ? (
             <RateList
+              key={displayedQuote.id}
+              compact
+              requoteDisabled={quoteMutation.isPending || prepared.errors.length > 0 || !packages.length || packing.plan?.status !== 'READY_FOR_QUOTE'}
               quote={displayedQuote}
+              onSubmitted={setQuote}
               lines={shippableOrderLines}
               orderCurrency={orderResult?.order.currencyCode ?? 'MXN'}
               distributeShippingCost={isAdmin && distributeShippingCost}
@@ -479,56 +540,22 @@ function NewShippingQuoteSection({
         </div>
       </article>
       <article className="panel shipping-wizard-packing" id="shipping-step-panel-packing" role="tabpanel" aria-labelledby="shipping-step-packing" hidden={quoteStep!=='packing'}>
-          {packing.error ? <p role="alert" className="form-error">{packing.error}</p> : null}
           {orderResult && packing.plan ? <ShippingPackingWorkspace plan={packing.plan} disabledHeightCuts={disabledHeightCuts} onHeightCut={(id,enabled)=>{setHeightCutEdits({key:packingKey,disabled:enabled?disabledHeightCuts.filter(v=>v!==id):[...disabledHeightCuts,id]});setQuote(null);}} lines={shippableOrderLines}
             assignments={packing.assignments} packageTypes={packageTypes} strategy={packingStrategy} engine={engine}
             onStrategy={s => {setPackingStrategy(s);setPackingEdits(null);setQuote(null);}}
             onAssignments={assignments => {setPackingEdits({key:packingKey,assignments});setQuote(null);}}
-            onRecalculate={() => {setPackingEdits(null);setQuote(null);}} /> : <p>Busca una orden para preparar su distribución.</p>}
-          <div className="shipping-wizard-actions"><button type="button" className="secondary-button" onClick={()=>setQuoteStep('products')}>← Volver a productos</button><button type="button" disabled={packing.plan?.status!=='READY_FOR_QUOTE'||quoteMutation.isPending} onClick={continueToRates}>Continuar y cotizar →</button></div>
+            onRecalculate={() => {setPackingEdits(null);setQuote(null);}} /> : <p>{packing.error ? 'Revisa las cantidades en Productos para continuar con el embalaje.' : 'Busca una orden para preparar su distribución.'}</p>}
+          <div className="shipping-wizard-actions"><button type="button" className="secondary-button" onClick={()=>setQuoteStep('products')}>← Volver a productos</button><button type="button" disabled={packing.plan?.status!=='READY_FOR_QUOTE'||quoteMutation.isPending} onClick={continueToRates}>{localSolPreview ? 'Ver resumen de prueba' : 'Continuar y cotizar →'}</button></div>
       </article>
-      <aside className="shipping-side-column" hidden={quoteStep!=='rates'}>
-        <form className="panel shipping-summary-card" onSubmit={(event) => {
-          event.preventDefault();
-          if (prepared.errors.length || packing.plan?.status !== 'READY_FOR_QUOTE') {
-            return;
-          }
-          if (quoteRequestRef.current) return;
-          quoteRequestRef.current = currentInputKey;
-          quoteMutation.mutate(currentInputKey);
-        }}>
-          <div className="shipping-band-head compact">
-            <div>
-              <h3>Embalaje y resumen</h3>
-              <p>Las cajas resultantes se cotizarán juntas con FedEx.</p>
-            </div>
-          </div>
-          <button type="button" className="secondary-button" onClick={()=>setQuoteStep('packing')}>← Revisar embalaje</button>
-          <div className="shipping-summary-grid compact">
-            <Metric label="Paquetes" value={`${summary.packageCount}`} />
-            <Metric label="Peso real" value={`${formatNumber(summary.actualWeight)} kg`} />
-            <Metric label="Vol. base" value={`${formatNumber(summary.baseVolumetricWeight)} kg`} />
-            <Metric label="Vol. adicional empaque" value={`+${formatNumber(finalPackagingAdjustment.extraVolumetricWeightKg)} kg`} />
-            <Metric label="Vol. total" value={`${formatNumber(summary.volumetricWeight)} kg`} />
-            <Metric label="Facturable total" value={`${formatNumber(summary.billableWeight)} kg`} />
-          </div>
-          {(finalPackagingAdjustment.extraVolumetricWeightKg > 0 || finalPackagingAdjustment.materialCostMxn > 0) ? (
-            <div className="shipping-final-packaging-summary">
-              {finalPackagingAdjustment.extraVolumetricWeightKg > 0 ? (
-                <span>Volumen adicional de empaque: +{formatNumber(finalPackagingAdjustment.extraVolumetricWeightKg)} kg volumétricos</span>
-              ) : null}
-              {finalPackagingAdjustment.materialCostMxn > 0 ? (
-                <span>Materia prima de empaque: {formatMoney(finalPackagingAdjustment.materialCostMxn, 'MXN')}</span>
-              ) : null}
-            </div>
-          ) : null}
-          <button type="submit" disabled={quoteMutation.isPending || prepared.errors.length > 0 || !packages.length || packing.plan?.status !== 'READY_FOR_QUOTE'}>
-            {quoteMutation.isPending ? <RefreshCw size={16} className="spin-icon" /> : <Truck size={16} />}
-            {quoteMutation.isPending ? 'Consultando tarifas...' : 'Cotizar con FedEx'}
-          </button>
-          <small>FedEx devuelve tarifas estimadas; pueden variar al documentar el envío.</small>
-        </form>
-      </aside>
+      {quoteStep==='rates'&&orderResult?<Suspense fallback={<article className="panel" style={{gridColumn:'1 / -1'}}>Cargando mapa del envío…</article>}>
+        <ShippingRouteMap
+          origin={displayedQuote?.origin??{countryCode:config.origin_country_code,postalCode:config.origin_postal_code??'',city:config.origin_city,stateOrProvinceCode:config.origin_state_code,street:null}}
+          destination={displayedQuote?.destination??destination} quote={displayedQuote}
+          orderName={orderResult.order.name} customerName={orderResult.destination.name} seller={orderResult.order.salesperson}
+          products={shippableOrderLines.map(line=>`${line.productName} · ${line.quantity} ${line.uom??''}`)} productCount={shippableOrderLines.length} packageCount={summary.packageCount} grossWeight={summary.actualWeight} billableWeight={summary.billableWeight}
+          priceLabel={displayedQuote?.best_total_amount!=null?formatMoneyInMxn(displayedQuote.best_total_amount,displayedQuote.best_currency??'MXN',mapExchangeRate.data):'Por consultar'}
+        />
+      </Suspense>:null}
     </div>
   );
 
@@ -574,14 +601,23 @@ function HistorySection({
 }) {
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<'all' | 'SUCCESS' | 'ERROR'>('all');
+  const [historyView,setHistoryView]=useState<'information'|'map'>('information');
+  const [period,setPeriod]=useState<ShippingHistoryPeriod>('currentMonth');
+  const dates=shippingHistoryDates(period);
+  const [searchOpen,setSearchOpen]=useState(false);
+  const [filtersOpen,setFiltersOpen]=useState(false);
+  const [filterDraft,setFilterDraft]=useState({scope});
   const [page, setPage] = useState(1);
   const pageSize = 12;
   const exchangeRateQuery = useShippingExchangeRate();
   const query = useQuery({
-    queryKey: ['shipping-quotes-history', scope, search, status, page],
-    queryFn: () => listShippingQuotes({ page, pageSize, scope, search, status, dateFrom: null, dateTo: null }),
+    queryKey: ['shipping-quotes-history', scope, search, dates.dateFrom,dates.dateTo,page],
+    ...shippingPollingOptions,
+    enabled: historyView === 'information' && !selectedQuoteId,
+    queryFn: () => listShippingQuotes({ page, pageSize, scope, search, status: 'all', ...dates }),
   });
+  const mapQuery=useQuery({queryKey:['shipping-quotes-history','map',scope,search,dates.dateFrom,dates.dateTo],enabled:historyView==='map'&&!selectedQuoteId,...shippingPollingOptions,
+    queryFn:async()=>{const all:ShippingQuoteRow[]=[];let page=1,total=0;do{const result=await listShippingQuotes({page,pageSize:50,scope,search,status:'all',...dates});total=result.total;if(!result.rows.length&&all.length<total)throw new Error('El historial cambió. Actualiza el mapa para cargar todos los envíos.');all.push(...result.rows);page++;}while(all.length<total);return [...new Map(all.map(row=>[row.id,row])).values()];}});
   const detailQuery = useQuery({
     queryKey: ['shipping-quote-detail', selectedQuoteId],
     queryFn: () => getShippingQuote(selectedQuoteId ?? ''),
@@ -592,56 +628,35 @@ function HistorySection({
 
   return (
     <>
-      <article className="panel">
-        <div className="table-toolbar shipping-history-toolbar">
-          <label className="inline-search">
-            <ClipboardList size={18} />
-            <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Buscar folio, usuario o servicio" />
-          </label>
-          <select value={status} onChange={(event) => { setStatus(event.target.value as typeof status); setPage(1); }}>
-            <option value="all">Todos los estados</option>
-            <option value="SUCCESS">Exitosas</option>
-            <option value="ERROR">Con error</option>
-          </select>
-          {viewAll ? (
-            <select value={scope} onChange={(event) => { setScope(event.target.value as typeof scope); setPage(1); }}>
-              <option value="mine">Mis cotizaciones</option>
-              <option value="all">Todas las cotizaciones</option>
-            </select>
-          ) : null}
+      <article className="panel shipping-history-panel">
+        <div className="shipping-history-heading"><div><h3>Historial de cotizaciones</h3><p>Cotizaciones enviadas a Logística.</p></div><span>{total} cotizaciones</span></div>
+        <div className="shipping-history-viewbar"><nav aria-label="Vista del historial"><button type="button" aria-pressed={historyView==='information'} onClick={()=>setHistoryView('information')}><ClipboardList size={16}/>Información</button><button type="button" aria-pressed={historyView==='map'} onClick={()=>setHistoryView('map')}><MapPin size={16}/>Mapa</button></nav><label><span>Periodo</span><select aria-label="Periodo del historial" value={period} onChange={event=>{setPeriod(event.target.value as ShippingHistoryPeriod);setPage(1);}}><option value="currentMonth">Mes actual</option><option value="lastMonth">Mes anterior</option><option value="currentYear">Año actual</option></select></label></div>
+        <div className="shipping-history-controls">
+          <div className="shipping-history-control-buttons"><button type="button" className="shipping-history-tool" aria-label="Buscar cotizaciones" aria-expanded={searchOpen} onClick={()=>setSearchOpen(!searchOpen)}><Search size={18}/></button><button type="button" className="shipping-history-tool" aria-label="Filtrar cotizaciones" aria-haspopup="dialog" onClick={()=>{setFilterDraft({scope});setFiltersOpen(true);}}><SlidersHorizontal size={18}/>{scope!=='mine'?<span>1</span>:null}</button></div>
+          {searchOpen?<div className="shipping-history-search"><Search size={17}/><input autoFocus aria-label="Buscar en el historial" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Folio, vendedor o servicio"/><button type="button" aria-label="Cerrar buscador" onClick={()=>setSearchOpen(false)}><X size={16}/></button></div>:null}
+          <div className="shipping-history-active-filters">{search?<button type="button" onClick={()=>{setSearch('');setPage(1);}} aria-label="Quitar búsqueda">{search}<X size={13}/></button>:null}{scope==='all'?<button type="button" onClick={()=>{setScope('mine');setPage(1);}}>Todas las cotizaciones<X size={13}/></button>:null}</div>
         </div>
-        <div className="table-wrap">
-          <table className="records-table shipping-history-table">
+        {filtersOpen?<Modal title="Filtrar cotizaciones" onClose={()=>setFiltersOpen(false)}><form className="shipping-history-filter-form" onSubmit={event=>{event.preventDefault();setScope(viewAll?filterDraft.scope:'mine');setPage(1);setFiltersOpen(false);}}>{viewAll?<label className="field"><span>Mostrar</span><select aria-label="Mostrar cotizaciones" value={filterDraft.scope} onChange={event=>setFilterDraft({scope:event.target.value as typeof scope})}><option value="mine">Mis cotizaciones</option><option value="all">Todas las cotizaciones</option></select></label>:<p>Se muestran los envíos de tu cuenta.</p>}<div className="shipping-history-filter-actions"><button type="button" className="secondary-button" onClick={()=>setFilterDraft({scope:'mine'})}>Restablecer</button><button type="submit">Aplicar filtros</button></div></form></Modal>:null}
+        {historyView==='map'?<Suspense fallback={<p>Cargando mapa…</p>}><ShippingHistoryMap rows={mapQuery.data??[]} loading={mapQuery.isFetching} error={mapQuery.error?.message} onSelect={onSelectQuote}/></Suspense>:<>
+        {query.error?<p className="form-error" role="alert">{query.error.message}</p>:null}
+        <div className="table-wrap shipping-preparation-queue-table shipping-history-refined">
+          <table role="table" className="records-table shipping-history-table" aria-label="Historial de cotizaciones de envío">
             <thead>
               <tr>
-                <th>Folio</th>
-                <th>Fecha</th>
-                <th>Usuario</th>
-                <th>Destino</th>
-                <th>Paquetes</th>
-                <th>Peso</th>
-                <th>Mejor tarifa</th>
-                <th>Servicio</th>
-                <th>Entrega</th>
-                <th>Estado</th>
-                <th>Acciones</th>
+                <th scope="col"><span><ClipboardList size={14}/>Cotización</span></th><th scope="col"><span><UserRound size={14}/>Vendedor</span></th><th scope="col"><span><MapPin size={14}/>Destino</span></th><th scope="col"><span><Package size={14}/>Embalaje</span></th><th scope="col" className="shipping-queue-money"><span><Coins size={14}/>Tarifa</span></th><th scope="col"><span><CheckCircle2 size={14}/>Estado</span></th><th scope="col"><span className="shipping-queue-action-heading">Acciones</span></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((quote) => (
                 <tr key={quote.id}>
-                  <td>{quote.quote_number}</td>
-                  <td>{formatDateTime(quote.created_at)}</td>
-                  <td>{quote.user_email ?? '-'}</td>
-                  <td>{formatDestination(quote)}</td>
-                  <td>{quote.package_count}</td>
-                  <td>{formatNumber(quote.total_billable_weight)} {quote.weight_unit.toLowerCase()}</td>
-                  <td>{quote.best_total_amount ? formatMoneyInMxn(quote.best_total_amount, quote.best_currency ?? 'MXN', exchangeRateQuery.data) : '-'}</td>
-                  <td>{quote.best_service_name ?? '-'}</td>
-                  <td>{quote.best_delivery_label ?? '-'}</td>
-                  <td><span className={`status-badge ${quote.status === 'SUCCESS' ? 'success' : 'danger'}`}>{quote.status === 'SUCCESS' ? 'Exitosa' : 'Error'}</span></td>
-                  <td>
-                    <button type="button" className="table-action" onClick={() => onSelectQuote(quote.id)}>
+                  <td data-label="Cotización"><strong className="shipping-queue-order">{quote.quote_number}</strong>{quote.odoo_order_name?<span className="shipping-queue-quote">{quote.odoo_order_name}</span>:null}<small className="shipping-history-created"><time dateTime={quote.created_at}>{new Date(quote.submitted_at??quote.created_at).toLocaleDateString('es-MX',{day:'2-digit',month:'short',year:'numeric',timeZone:'America/Mexico_City'})} · {new Date(quote.submitted_at??quote.created_at).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'America/Mexico_City'})}</time></small></td>
+                  <td data-label="Vendedor"><div className="shipping-queue-person"><span className="shipping-queue-avatar" aria-hidden="true">{quote.user_name?quote.user_name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase():<UserRound size={15}/>}</span><strong><UserName name={quote.user_name} email={quote.user_email} fallback="Vendedor sin nombre"/></strong></div></td>
+                  <td data-label="Destino" className="shipping-history-destination">{formatDestination(quote)}</td>
+                  <td data-label="Embalaje"><strong>{quote.package_count} paquete(s)</strong><small>{formatNumber(quote.total_billable_weight)} {quote.weight_unit.toLowerCase()} facturables</small></td>
+                  <td data-label="Tarifa" className="shipping-queue-money shipping-history-price"><strong className="shipping-history-amount">{quote.submitted_cost_mxn!=null?formatMoney(quote.submitted_cost_mxn,'MXN'):quote.best_total_amount!==null?formatMoneyInMxn(quote.best_total_amount,quote.best_currency??'MXN',exchangeRateQuery.data):'-'}</strong><small>{quote.submitted_rate?.service_name??quote.best_service_name??'Sin servicio'}</small>{quote.best_delivery_label?<small>{quote.best_delivery_label}</small>:null}</td>
+                  <td data-label="Estado"><span className={`shipping-preparation-status shipping-preparation-status-${quote.logistics_status?.toLowerCase()??'pending'}`}>{quote.logistics_status==='DISPATCHED'?'Despachada':quote.logistics_status==='CONFIRMED'?'Embalaje confirmado':quote.logistics_status==='PREPARING'?'En preparación':'Pendiente'}</span></td>
+                  <td data-label="Acciones">
+                    <button type="button" className="shipping-queue-review" onClick={() => onSelectQuote(quote.id)}>
                       <Eye size={15} />
                       Ver
                     </button>
@@ -660,6 +675,7 @@ function HistorySection({
             <button type="button" className="secondary-button" disabled={page * pageSize >= total} onClick={() => setPage((current) => current + 1)}>Siguiente</button>
           </div>
         </div>
+        </>}
       </article>
       {selectedQuoteId ? (
         <Modal title="Detalle de cotización" onClose={() => onSelectQuote(null)}>
@@ -776,7 +792,7 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
       <div className="shipping-settings-tabs" role="tablist" aria-label="Configuración del cotizador">
         <button type="button" className={settingsTab === 'fedex' ? 'active' : undefined} onClick={() => setSettingsTab('fedex')}>
           <ShieldCheck size={16} />
-          FedEx y origen
+          FedEx y envío
         </button>
         <button type="button" className={settingsTab === 'products' ? 'active' : undefined} onClick={() => setSettingsTab('products')}>
           <Database size={16} />
@@ -785,11 +801,11 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
         <button type="button" className={settingsTab === 'packaging' ? 'active' : undefined} onClick={() => setSettingsTab('packaging')}><PackagePlus size={16} />Embalajes</button>
       </div>
       {settingsTab === 'fedex' ? (
-      <article className="panel">
+      <article className="panel shipping-config-panel">
         <div className="panel-header">
           <div>
             <h2>FedEx</h2>
-            <p>Credenciales cifradas y origen predeterminado.</p>
+            <p>Conexión, origen y preferencias de envío.</p>
           </div>
           <ShieldCheck size={24} />
         </div>
@@ -797,7 +813,7 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
           event.preventDefault();
           saveConfig.mutate({ ...configDraft, origin_street: '' });
         }}>
-          <div className="shipping-secret-row">
+          <fieldset className="shipping-config-group"><legend><ShieldCheck size={17}/>Conexión FedEx</legend><div className="shipping-credential-status">          <div className="shipping-secret-row">
             <span>Account Number actual</span>
             <strong>{bootstrap.config?.account_number_masked ?? 'Sin guardar'}</strong>
             <small>{bootstrap.config?.account_number_masked ? 'Guardado de forma cifrada en Supabase.' : 'Pendiente de configurar.'}</small>
@@ -810,8 +826,7 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
             <span>Client Secret actual</span>
             <strong>{bootstrap.config?.client_secret_configured ? 'Configurado' : 'Sin guardar'}</strong>
           </div>
-          <div className="form-grid">
-            <label className="field">
+</div><div className="shipping-config-fields shipping-config-connection"><label className="field shipping-config-environment">
               <span>Ambiente</span>
               <select value={configDraft.environment} onChange={(event) => setConfigDraft((current) => ({
                 ...current,
@@ -820,33 +835,25 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
                 <option value="SANDBOX">Sandbox</option>
                 <option value="PRODUCTION">Producción</option>
               </select>
-            </label>
-            <TextInput
+            </label><TextInput className="shipping-config-account"
               label="Account Number"
               value={configDraft.account_number}
               onChange={(value) => setConfigDraft((current) => ({ ...current, account_number: value }))}
-              placeholder={bootstrap.config?.account_number_masked ? `Guardado: ${bootstrap.config.account_number_masked} · dejar vacío para conservar` : 'Número de cuenta FedEx'}
+              placeholder={bootstrap.config?.account_number_masked ? 'Conservar cuenta guardada' : 'Número de cuenta FedEx'}
               autoComplete="off"
-            />
-            <TextInput label="Client ID / API Key" value={configDraft.client_id} onChange={(value) => setConfigDraft((current) => ({ ...current, client_id: value }))} placeholder={bootstrap.config?.client_id_masked ? `Guardado: ${bootstrap.config.client_id_masked} · dejar vacío para conservar` : 'Client ID / API Key de FedEx'} autoComplete="off" />
-            <TextInput label="Client Secret" type="password" value={configDraft.client_secret} onChange={(value) => setConfigDraft((current) => ({ ...current, client_secret: value }))} placeholder={bootstrap.config?.client_secret_configured ? 'Configurado · dejar vacío para conservar' : 'Client Secret de FedEx'} autoComplete="new-password" />
-            <TextInput label="País origen" value={configDraft.origin_country_code} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_country_code: value }))} maxLength={2} />
-            <TextInput label="Código postal origen" value={configDraft.origin_postal_code} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_postal_code: value }))} />
-            <TextInput label="Estado origen" value={configDraft.origin_state_code} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_state_code: value }))} />
-            <TextInput label="Ciudad origen" value={configDraft.origin_city} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_city: value }))} />
-            <TextInput label="Moneda preferida" value={configDraft.preferred_currency} onChange={(value) => setConfigDraft((current) => ({ ...current, preferred_currency: value }))} maxLength={3} />
-            <label className="field">
+            /><TextInput className="shipping-config-key" label="Client ID / API Key" value={configDraft.client_id} onChange={(value) => setConfigDraft((current) => ({ ...current, client_id: value }))} placeholder={bootstrap.config?.client_id_masked ? 'Conservar Client ID guardado' : 'Client ID / API Key de FedEx'} autoComplete="off" /><TextInput className="shipping-config-secret" label="Client Secret" type="password" value={configDraft.client_secret} onChange={(value) => setConfigDraft((current) => ({ ...current, client_secret: value }))} placeholder={bootstrap.config?.client_secret_configured ? 'Conservar secreto guardado' : 'Client Secret de FedEx'} autoComplete="new-password" /></div><small className="shipping-config-help">Deja las credenciales vacías para conservar las guardadas.</small></fieldset>
+          <fieldset className="shipping-config-group"><legend><MapPin size={17}/>Origen del envío</legend><div className="shipping-config-fields shipping-config-origin"><TextInput className="shipping-config-country" label="País origen" value={configDraft.origin_country_code} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_country_code: value }))} maxLength={2} /><TextInput className="shipping-config-postal" label="Código postal origen" value={configDraft.origin_postal_code} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_postal_code: value }))} /><TextInput className="shipping-config-state" label="Estado origen" value={configDraft.origin_state_code} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_state_code: value }))} /><TextInput className="shipping-config-city" label="Ciudad origen" value={configDraft.origin_city} onChange={(value) => setConfigDraft((current) => ({ ...current, origin_city: value }))} /></div></fieldset>
+          <fieldset className="shipping-config-group"><legend><Truck size={17}/>Preferencias de envío</legend><div className="shipping-config-fields shipping-config-preferences"><TextInput className="shipping-config-currency" label="Moneda preferida" value={configDraft.preferred_currency} onChange={(value) => setConfigDraft((current) => ({ ...current, preferred_currency: value }))} maxLength={3} /><label className="field shipping-config-weight">
               <span>Captura de peso</span>
               <select value={configDraft.weight_input_mode} onChange={(event) => setConfigDraft((current) => ({ ...current, weight_input_mode: event.target.value as 'NET_CONTENT' | 'GROSS_PACKAGE' }))}>
                 <option value="NET_CONTENT">Peso del contenido + tara</option>
                 <option value="GROSS_PACKAGE">Peso bruto capturado</option>
               </select>
-            </label>
-          </div>
-          <div className="shipping-final-packaging-card">
+            </label></div></fieldset>
+          <div className="shipping-final-packaging-card shipping-config-group">
             <div>
               <h3>Configuración de embalaje final</h3>
-              <p>Valores adicionales para protección final antes de consultar FedEx.</p>
+
             </div>
             <label className="check-field">
               <input
@@ -854,7 +861,7 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
                 checked={configDraft.final_volume_padding_enabled}
                 onChange={(event) => setConfigDraft((current) => ({ ...current, final_volume_padding_enabled: event.target.checked }))}
               />
-              Sumar dimensiones añadidas al volumen final
+              Añadir protección al volumen
             </label>
             <div className="form-grid">
               <NumberInput label="Largo añadido (cm)" value={configDraft.final_padding_length_cm} onChange={(value) => setConfigDraft((current) => ({ ...current, final_padding_length_cm: value ?? 0 }))} />
@@ -867,7 +874,7 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
                 checked={configDraft.final_packaging_cost_enabled}
                 onChange={(event) => setConfigDraft((current) => ({ ...current, final_packaging_cost_enabled: event.target.checked }))}
               />
-              Sumar costo de materia prima de empaque al resultado final
+              Añadir costo de empaque
             </label>
             <NumberInput
               label="Costo de materia prima de empaque"
@@ -940,8 +947,8 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
           </div>
           <label className="field"><span>Buscar por código</span><input value={productSearch} onChange={event => { setProductSearch(event.target.value); setProductPage(1); }} /></label>
           {dimensionsQuery.error ? <p className="form-error">{dimensionsQuery.error.message}</p> : null}
-          <div className="table-wrap">
-            <table className="records-table shipping-dimensions-table">
+          <div className="table-wrap shipping-mobile-records">
+            <table role="table" className="records-table shipping-dimensions-table">
               <thead>
                 <tr>
                   <th>Producto</th>
@@ -956,17 +963,19 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
               <tbody>
                 {(dimensionsQuery.data?.rows ?? []).map((row) => (
                   <tr key={row.id}>
-                    <td>{row.sku}</td>
-                    <td>{row.product_name ?? '-'}</td>
-                    <td>{formatNumber(row.length_cm)} × {formatNumber(row.width_cm)} × {formatNumber(row.height_cm)} cm</td>
-                    <td>{row.unit_weight_kg === null ? 'Sin peso físico' : `${formatNumber(row.unit_weight_kg)} kg`}</td>
-                    <td>{catalogStatus(row, row.logistics_metadata) === 'INCOMPLETE' ? 'Incompleto' : catalogStatus(row, row.logistics_metadata) === 'ESTIMATED' ? 'Estimado' : catalogStatus(row, row.logistics_metadata) === 'MEASURED' ? 'Medido' : 'Declarado / sin verificar'}<small>{row.logistics_metadata?.source_sheet ?? 'Origen anterior'} · fila {row.source_row ?? '—'}</small></td>
-                    <td>{formatDateTime(row.updated_at)}</td>
-                    <td>
-                      <button type="button" className="shipping-catalog-icon" aria-label={`Editar ${row.sku}`} title="Editar" onClick={() => {saveProduct.reset();setEditingProduct(productDimensionToDraft(row));}}>
-                        <Pencil size={16}/>
-                      </button>
-                      <button type="button" className="shipping-catalog-icon shipping-delete-action" aria-label={`Borrar ${row.sku}`} title="Borrar" onClick={() => {deleteProduct.reset();setDeletingProduct(row);}}><Trash2 size={16}/></button>
+                    <td data-label="Producto">{row.sku}</td>
+                    <td data-label="Descripción">{row.product_name ?? '-'}</td>
+                    <td data-label="Medidas">{formatNumber(row.length_cm)} × {formatNumber(row.width_cm)} × {formatNumber(row.height_cm)} cm</td>
+                    <td data-label="Peso">{row.unit_weight_kg === null ? 'Sin peso físico' : `${formatNumber(row.unit_weight_kg)} kg`}</td>
+                    <td data-label="Calidad / origen">{catalogStatus(row, row.logistics_metadata) === 'INCOMPLETE' ? 'Incompleto' : catalogStatus(row, row.logistics_metadata) === 'ESTIMATED' ? 'Estimado' : catalogStatus(row, row.logistics_metadata) === 'MEASURED' ? 'Medido' : 'Declarado / sin verificar'}<small>{row.logistics_metadata?.source_sheet ?? 'Origen anterior'} · fila {row.source_row ?? '—'}</small></td>
+                    <td data-label="Actualizado">{formatDateTime(row.updated_at)}</td>
+                    <td data-label="Acciones">
+                      <div className="shipping-catalog-row-actions">
+                        <button type="button" className="shipping-catalog-icon" aria-label={`Editar ${row.sku}`} title="Editar" onClick={() => {saveProduct.reset();setEditingProduct(productDimensionToDraft(row));}}>
+                          <Pencil size={16}/>
+                        </button>
+                        <button type="button" className="shipping-catalog-icon shipping-delete-action" aria-label={`Borrar ${row.sku}`} title="Borrar" onClick={() => {deleteProduct.reset();setDeletingProduct(row);}}><Trash2 size={16}/></button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1077,37 +1086,19 @@ function SettingsSection({ bootstrap }: { bootstrap: Awaited<ReturnType<typeof g
 
 function QuoteDetail({ quote }: { quote: ShippingQuoteDetail }) {
   const exchangeRateQuery = useShippingExchangeRate();
-  const storedPackages = quote.selected_packing_plan?.packages;
   return (
     <div className="shipping-quote-detail">
+      <ShippingSavedPackingViewer snapshot={quote.selected_packing_plan}/>
       <div className="shipping-detail-summary">
         <Metric label="Folio" value={quote.quote_number} />
         <Metric label="Fecha" value={formatDateTime(quote.created_at)} />
+        <div className="shipping-detail-person"><span>Vendedor</span><strong><UserName name={quote.user_name} email={quote.user_email} fallback="Vendedor sin nombre"/></strong></div>
         <Metric label="Destino" value={formatDestination(quote)} />
-        <Metric label="Mejor tarifa" value={quote.best_total_amount ? formatMoneyInMxn(quote.best_total_amount, quote.best_currency ?? 'MXN', exchangeRateQuery.data) : '-'} />
+        <Metric label="Mejor tarifa" value={quote.best_total_amount !== null ? formatMoneyInMxn(quote.best_total_amount, quote.best_currency ?? 'MXN', exchangeRateQuery.data) : '-'} />
       </div>
-      <h3>Paquetes</h3>
-      <div className="shipping-detail-list">
-        {quote.packages.map((item) => (
-          <div key={item.id}>
-            <strong>Paquete {item.package_index}</strong>
-            <span>{readSnapshotName(item.package_snapshot)} · {item.length} × {item.width} × {item.height} {item.dimension_unit.toLowerCase()}</span>
-            <span>Contenido {formatNumber(item.content_weight)} {item.weight_unit.toLowerCase()} · Tara {formatNumber(item.tare_weight)} · Total {formatNumber(item.billable_weight)}</span>
-            {Array.isArray(storedPackages) && Array.isArray(storedPackages[item.package_index - 1]?.items) ? (
-              <details>
-                <summary>Productos incluidos</summary>
-                <ul>{storedPackages[item.package_index - 1].items.map((placement: { unit?: { id?: string; productName?: string; sku?: string | null; unitIndex?: number; commercialQuantity?: number; commercialUom?: string | null; originalQuantity?: number; physicalUnit?: string; commercialUnitsPerPhysicalUnit?: number } }, index: number) => (
-                  <li key={placement.unit?.id ?? index}>{placement.unit?.productName ?? 'Producto'} · {placement.unit?.sku ?? 'Sin referencia'} · unidad {placement.unit?.unitIndex ?? index + 1}
-                    {placement.unit?.commercialQuantity !== undefined ? <small> · Línea original: {placement.unit.commercialQuantity} {placement.unit.commercialUom || 'unidades comerciales'} → {placement.unit.originalQuantity} {placement.unit.physicalUnit?.toLowerCase()}(s) · factor {placement.unit.commercialUnitsPerPhysicalUnit}</small> : null}
-                  </li>
-                ))}</ul>
-              </details>
-            ) : null}
-          </div>
-        ))}
-      </div>
+      <ShippingQuotePackages quote={quote}/>
       <h3>Servicios obtenidos</h3>
-      <RateList quote={quote} />
+      <RateList quote={quote} canSend={false}/>
     </div>
   );
 }
@@ -1117,12 +1108,22 @@ function RateList({
   lines = [],
   orderCurrency = 'MXN',
   distributeShippingCost = false,
+  onSubmitted,
+  canSend = true,
+  compact = false,
+  requoteDisabled = false,
 }: {
   quote: ShippingQuoteDetail;
   lines?: ShippingOrderLine[];
   orderCurrency?: string;
   distributeShippingCost?: boolean;
+  onSubmitted?: (quote:ShippingQuoteDetail)=>void;
+  canSend?: boolean;
+  compact?: boolean;
+  requoteDisabled?: boolean;
 }) {
+  const [selectedRateId,setSelectedRateId] = useState(quote.best_rate_id??quote.rates[0]?.id??'');
+  const [selectionLocked,setSelectionLocked] = useState(false);
   const exchangeRateQuery = useShippingExchangeRate();
   const exchangeRate = exchangeRateQuery.data;
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
@@ -1151,17 +1152,21 @@ function RateList({
     return <EmptyState title="Sin servicios">FedEx no devolvió servicios para esta cotización.</EmptyState>;
   }
   return (
-    <div className="shipping-rate-list">
+    <div className={`shipping-rate-list ${compact?'shipping-rates-compact':''}`}>
+      {compact?<div className="shipping-rates-columns" aria-hidden="true"><span>Servicio</span><span>Tarifa</span><span>Entrega estimada</span></div>:null}
+      {!compact&&canSend?<SendToLogistics key={quote.id} quote={quote} onSubmitted={onSubmitted}/>:null}
       {quote.rates.map((rate) => (
-        <div className="shipping-rate-card" key={rate.id}>
-          <div>
-            <strong>{rate.service_name}</strong>
-            <span>{rate.service_code}</span>
+        <div className="shipping-rate-card" key={rate.id} data-selected={compact&&selectedRateId===rate.id}>
+          <div className="shipping-rates-service">
+            {compact?<input type="radio" name={`shipping-rate-${quote.id}`} aria-label={`Elegir ${rate.service_name}`} checked={selectedRateId===rate.id} disabled={selectionLocked} onChange={()=>setSelectedRateId(rate.id)}/>:null}
+            {compact?<Truck size={22} aria-hidden="true"/>:null}
+            <div><strong>{rate.service_name}</strong>{!compact?<span>{rate.service_code}</span>:null}</div>
+            {compact&&quote.best_rate_id===rate.id?<span className="shipping-rates-best">Menor precio</span>:null}
           </div>
-          <div>
+          <div className="shipping-rates-price">
             <span className="shipping-rate-total">
               <strong>
-                {readFinalPackagingCostMxn(rate.raw_summary) > 0 ? 'Total con empaque' : 'Total FedEx'} {formatRateTotalInMxn(rate, exchangeRate)}
+                {!compact?(readFinalPackagingCostMxn(rate.raw_summary) > 0 ? 'Total con empaque' : 'Total FedEx'):null} {formatRateTotalInMxn(rate, exchangeRate)}
               </strong>
               <button
                 type="button"
@@ -1172,8 +1177,10 @@ function RateList({
                 {copiedValue === `${rate.id}-total` ? <CheckCircle2 size={14} /> : <Copy size={14} />}
               </button>
             </span>
-            <span>{rate.delivery_label ?? 'Tiempo de entrega no disponible'}</span>
+            {!compact?<span>{rate.delivery_label ?? 'Tiempo de entrega no disponible'}</span>:null}
           </div>
+          {compact?<span className="shipping-rates-delivery">{rate.delivery_label??'Tiempo de entrega no disponible'}</span>:null}
+          <details className="shipping-rates-details" open={compact?undefined:true}><summary>Desglose y detalles</summary>
           {readRateMessages(rate.raw_summary).map((message, index) => (
             <span className="shipping-rate-message" key={`${rate.id}-message-${index}`}>
               {message}
@@ -1209,8 +1216,10 @@ function RateList({
               onCopy={copyValue}
             />
           ) : null}
+          </details>
         </div>
       ))}
+      {compact?<div className="shipping-rates-actions"><button type="submit" form="shipping-requote-form" className="secondary-button" disabled={selectionLocked||requoteDisabled}>Volver a cotizar</button>{canSend?<SendToLogistics key={quote.id} quote={quote} selectedRateId={selectedRateId} onBusyChange={setSelectionLocked} onSubmitted={onSubmitted}/>:null}</div>:null}
     </div>
   );
 }
@@ -1309,7 +1318,8 @@ function applyTemporaryLogisticsOverride(
   };
   return {
     ...nextLine,
-    missingFields: nextLine.isEligibleForShipping ? calculateMissingLogisticsFields(nextLine) : [],
+    ...(isServicePackingLine(nextLine) ? { isEligibleForShipping: false, exclusionReason: 'No entra en envío: la unidad comercial es Servicio.' } : {}),
+    missingFields: nextLine.isEligibleForShipping && !isServicePackingLine(nextLine) ? calculateMissingLogisticsFields(nextLine) : [],
   };
 }
 
@@ -1370,6 +1380,7 @@ function TextInput({
   required,
   maxLength,
   autoComplete = 'off',
+  className,
 }: {
   label: string;
   value: string;
@@ -1379,9 +1390,10 @@ function TextInput({
   required?: boolean;
   maxLength?: number;
   autoComplete?: string;
+  className?:string;
 }) {
   return (
-    <label className="field">
+    <label className={`field ${className??''}`}>
       <span>{label}</span>
       <input type={type} value={value} placeholder={placeholder} required={required} maxLength={maxLength} autoComplete={autoComplete} onChange={(event) => onChange(event.target.value)} />
     </label>
@@ -1448,7 +1460,7 @@ function Modal({ title, children, onClose }: { title: string; children: ReactNod
 
 function formatAddress(config: Awaited<ReturnType<typeof getShippingBootstrap>>['config']) {
   if (!config) return 'Sin configurar';
-  return [config.origin_city, config.origin_state_code, config.origin_postal_code, config.origin_country_code]
+  return [config.origin_city, config.origin_state_code, config.origin_postal_code, config.origin_country_code?.toUpperCase()==='MX'?'Mx':config.origin_country_code]
     .filter(Boolean)
     .join(', ') || 'Sin origen configurado';
 }
@@ -1633,10 +1645,6 @@ function formatMoney(value: number, currency: string) {
   } catch {
     return `${new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} ${currency}`;
   }
-}
-
-function readSnapshotName(value: Record<string, unknown>) {
-  return typeof value.name === 'string' ? value.name : 'Embalaje histórico';
 }
 
 function normalizeCurrencyCode(currency: string) {

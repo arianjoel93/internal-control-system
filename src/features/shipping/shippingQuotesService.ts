@@ -8,7 +8,7 @@ import type {
   ShippingQuoteRow,
 } from '../../lib/types';
 import type { ShippingPackageDraft } from './shippingQuoteMath';
-import type { ProductRules, PackingRequest, PackingEngine } from '../../../supabase/functions/_shared/shipping-packing';
+import { DEFAULT_PACKING_ENGINE, isPackingEngine, type ProductRules, type PackingRequest, type PackingEngine } from '../../../supabase/functions/_shared/shipping-packing';
 import type { CatalogImportRow, LogisticsMetadata } from '../../../supabase/functions/_shared/shipping-catalog';
 
 export type ShippingPhysicalRules = {
@@ -18,14 +18,47 @@ export type ShippingPhysicalRules = {
 export type ShippingPhysicalProduct = ShippingProductDimension & ShippingPhysicalRules;
 
 export type ShippingAccess = {
+  canPrepare?: boolean;
+  canViewHistory?: boolean;
   canAccess: boolean;
   isAdmin: boolean;
   viewAll: boolean;
 };
 
+export type ShippingPreparation = {
+  id:string;quote_id:string;order_name:string|null;seller_email:string|null;
+  status:'PENDING'|'PREPARING'|'CONFIRMED'|'DISPATCHED';responsible_email:string|null;seller_name?:string|null;responsible_name?:string|null;responsible_id?:string|null;
+  destination:ShippingAddressSnapshot;proposal:{quoteNumber:string;plan:import('../../../supabase/functions/_shared/shipping-packing').PackingPlan;rate:{service_name:string;total_amount:number;currency:string}};
+  actual_packages:import('../../../supabase/functions/_shared/shipping-logistics').ActualPackage[];
+  notes:string;updated_at:string;created_at:string;actual_quote_id?:string|null;
+  quoted_shipping_cost?:number|null;cost_conversion?:{rate:number;date:string;source:string}|null;actual_shipping_cost?:number|null;cost_currency?:string;
+  actual_cost_confirmed_at?:string|null;
+};
+export const submitShippingPreparation=(quoteId:string,rateId:string,submissionToken?:string|null)=>invokeShippingFunction<{preparation:ShippingPreparation}>('submitPreparation',{quoteId,rateId,submissionToken});
+export const listShippingPreparations=(status:string,page=1,search='')=>invokeShippingFunction<{preparations:ShippingPreparation[];total?:number}>('listPreparations',{status,page,search});
+export const getShippingPreparation=(id:string)=>invokeShippingFunction<{preparation:ShippingPreparation}>('getPreparation',{id});
+export const saveShippingPreparationCost=(id:string,updatedAt:string,actualCost:number)=>invokeShippingFunction<{preparation:ShippingPreparation}>('savePreparationCost',{id,updatedAt,actualCost});
+export type ShippingCostSnapshot=Pick<ShippingPreparation,'id'|'status'|'updated_at'|'quoted_shipping_cost'|'actual_shipping_cost'|'cost_currency'|'actual_cost_confirmed_at'>&{proposal?:ShippingPreparation['proposal']};
+export type ShippingCostHistoryRow=ShippingCostSnapshot&{order_name:string|null;seller_email:string|null;responsible_email:string|null;service_name:string|null;quote_number:string|null;created_at:string;dispatched_at:string|null};
+export type ShippingCostHistoryFilters={currency:string;dateFrom:string|null;dateTo:string|null;search:string;page:number;pageSize:number};
+export type ShippingCostHistory={rows:ShippingCostHistoryRow[];total:number;summary:{shippedCount:number;comparableCount:number;pendingCount:number;quotedTotal:number;actualTotal:number;difference:number;accuracyPct:number|null;absoluteErrorTotal:number;meanAbsoluteError:number|null};monthly:Array<{month:string;quoted:number;actual:number;count:number}>;daily:Array<{day:string;quoted:number;actual:number;count:number}>;currencies:string[]};
+export const getShippingCostHistory=(filters:ShippingCostHistoryFilters)=>invokeShippingFunction<ShippingCostHistory>('preparationCostHistory',filters);
+export const getShippingPreparationCount=()=>invokeShippingFunction<{count:number}>('preparationPendingCount');
+export const saveShippingPreparation=(payload:{id:string;updatedAt:string;status:string;actualPackages:ShippingPreparation['actual_packages'];notes:string;actualCost?:number})=>invokeShippingFunction<{preparation:ShippingPreparation}>('savePreparation',payload);
+export const quoteShippingPreparation=(id:string,updatedAt:string)=>invokeShippingFunction<{preparation:ShippingPreparation;quote:ShippingQuoteDetail}>('quotePreparation',{id,updatedAt});
+export const getShippingPreparationQuote=(id:string)=>invokeShippingFunction<{quote:ShippingQuoteDetail|null}>('getPreparationQuote',{id});
+export const getShippingPreparationEvents=(id:string)=>invokeShippingFunction<{events:Array<{id:string;action:string;actor_email:string;created_at:string}>}>('preparationEvents',{id});
+export const getShippingPreparationPhotos=(id:string)=>invokeShippingFunction<{photos:Array<{id:string;file_name:string;url:string;created_at:string}>}>('preparationEvidence',{id});
+export async function uploadShippingPreparationPhoto(id:string,file:File){
+ if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5*1024*1024)throw new Error('Usa imágenes JPG, PNG o WebP de hasta 5 MB.');
+ const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
+ for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+ return invokeShippingFunction('uploadPreparationPhoto',{id,mimeType:file.type,fileName:file.name,base64:btoa(binary)});
+}
+
 export type ShippingBootstrap = {
   access: ShippingAccess;
-  config: (ShippingCarrierConfig & { packing_engine?: PackingEngine }) | null;
+  config: (ShippingCarrierConfig & { packing_engine?: PackingEngine; packing_engine_local_preview?: boolean }) | null;
   packageTypes: ShippingPackageType[];
 };
 
@@ -261,8 +294,20 @@ export type FedexZoneResolution = {
   message: string;
 };
 
+// A development-only preview lets administrators validate the new engine before
+// deploying the database migration or Edge Function to their shared environment.
+const LOCAL_PACKING_ENGINE_KEY = 'tectronic.shipping.packingEngine.preview';
 export async function getShippingBootstrap() {
-  return invokeShippingFunction<ShippingBootstrap>('bootstrap');
+  const bootstrap = await invokeShippingFunction<ShippingBootstrap>('bootstrap');
+  if (import.meta.env.DEV && bootstrap.access.isAdmin && bootstrap.config && !isPackingEngine(bootstrap.config.packing_engine)) {
+    let engine = DEFAULT_PACKING_ENGINE;
+    try {
+      const saved = window.localStorage.getItem(LOCAL_PACKING_ENGINE_KEY);
+      if (isPackingEngine(saved)) engine = saved;
+    } catch { /* storage may be disabled; preserve Luna */ }
+    return {...bootstrap, config: {...bootstrap.config, packing_engine: engine, packing_engine_local_preview: true}};
+  }
+  return bootstrap;
 }
 
 export async function getFedexZone(destinationPostalCode: string) {
@@ -304,7 +349,11 @@ export async function testShippingCarrierConnection() {
   return invokeShippingFunction<{ message: string }>('testConnection');
 }
 
-export async function saveShippingPackingEngine(engine: PackingEngine) {
+export async function saveShippingPackingEngine(engine: PackingEngine, config?: ShippingBootstrap['config']) {
+  if (import.meta.env.DEV && config?.packing_engine_local_preview) {
+    window.localStorage.setItem(LOCAL_PACKING_ENGINE_KEY, engine);
+    return {config: {...config, packing_engine: engine}};
+  }
   return invokeShippingFunction<{ config: NonNullable<ShippingBootstrap['config']> }>('savePackingEngine', { engine });
 }
 

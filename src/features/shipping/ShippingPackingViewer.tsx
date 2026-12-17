@@ -10,7 +10,8 @@ type Camera = { yaw: number; pitch: number; zoom: number };
 const initialCamera: Camera = { yaw: -.6, pitch: .5, zoom: 1 };
 type Face = { points: Array<{ x: number; y: number }>; depth: number; color: string; alpha: number; id?: string };
 
-function drawScene(canvas: HTMLCanvasElement, pkg: PackingPackage, camera: Camera, transparent: boolean,
+// eslint-disable-next-line react-refresh/only-export-components
+export function drawScene(canvas: HTMLCanvasElement, pkg: PackingPackage, camera: Camera, transparent: boolean,
   selected: string | null, items: SceneItem[], colors: Map<string,string>, showCut = false) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return [];
@@ -98,7 +99,7 @@ function drawScene(canvas: HTMLCanvasElement, pkg: PackingPackage, camera: Camer
   return transparent || !pkg.packagingTypeId ? faces.filter(f => f.id) : [];
 }
 
-export function ShippingPackingViewer({ plan, lines = [], disabledHeightCuts = [], onHeightCut }: { plan: PackingPlan; lines?: PackingLine[]; disabledHeightCuts?:string[]; onHeightCut?:(id:string,enabled:boolean)=>void }) {
+export function ShippingPackingViewer({ plan, lines = [], disabledHeightCuts = [], onHeightCut, warehouse = false }: { plan: PackingPlan; lines?: PackingLine[]; disabledHeightCuts?:string[]; onHeightCut?:(id:string,enabled:boolean)=>void; warehouse?:boolean }) {
   const [packageId, setPackageId] = useState<string | null>(null);
   const [camera, setCamera] = useState(initialCamera);
   const [transparent, setTransparent] = useState(true);
@@ -138,7 +139,13 @@ export function ShippingPackingViewer({ plan, lines = [], disabledHeightCuts = [
     }
     setSelectedId(null);
   }
-  return <section className="shipping-3d" aria-label="Vista tridimensional del embalaje">
+  const contents = [...pkg.items.reduce((groups,item)=>{
+    const key=`${item.unit.productId}:${item.unit.sku}:${item.unit.physicalUnit}:${item.unit.presentationQuantity??0}`;
+    const current=groups.get(key);
+    groups.set(key,{label:item.unit.productName,sku:item.unit.sku,count:(current?.count??0)+1,unit:item.unit.physicalUnit});
+    return groups;
+  },new Map<string,{label:string;sku:string|null|undefined;count:number;unit?:string}>()).values()];
+  return <section className={`shipping-3d${warehouse?' shipping-3d-warehouse':''}`} aria-label="Vista tridimensional del embalaje">
     <div className="shipping-3d-package-picker" aria-label="Paquete a visualizar">{plan.packages.map((p,index) =>
       <button type="button" key={p.id} aria-pressed={p.id === pkg.id} onClick={() => { setPackageId(p.id);setSelectedId(null); }}>
         <Box size={16} />Paquete {index+1}<span>{number(p.totalWeight)} kg</span>
@@ -163,13 +170,12 @@ export function ShippingPackingViewer({ plan, lines = [], disabledHeightCuts = [
         <label htmlFor={`${inputId}-rotate`}>Giro<input id={`${inputId}-rotate`} type="range" min={-180} max={180} value={Math.round(((camera.yaw*180/Math.PI+180)%360+360)%360-180)} onChange={e=>setCamera(c=>({...c,yaw:Number(e.target.value)*Math.PI/180}))}/></label>
         <label htmlFor={`${inputId}-zoom`}>Zoom {Math.round(camera.zoom*100)} %<input id={`${inputId}-zoom`} type="range" min={60} max={145} value={Math.round(camera.zoom*100)} onChange={e=>setCamera(c=>({...c,zoom:Number(e.target.value)/100}))}/></label>
       </div>
-      <p className="shipping-3d-disclaimer">Posiciones del acomodo calculado. Los rollos se representan con formas simplificadas dentro de su espacio reservado{items.length>120?' (bloques para mantener fluidez en este paquete)':''}. Las presentaciones cerradas se muestran como bloques, sin inventar su distribución interior. Validar en almacén.</p>
-      <p className="shipping-3d-selection" aria-live="polite">{selected ? `${selected.label}${selected.closed?' · Empaque cerrado':''}` : 'Selecciona un producto para identificarlo.'}</p>
+      {selected?<p className="shipping-3d-selection" aria-live="polite">{selected.label}{selected.closed?' · Empaque cerrado':''}</p>:null}
       <div className="shipping-3d-product-legend" aria-label="Colores por producto">{legend.map(([key,label])=><span key={key}><i style={{background:colors.get(key)}} aria-hidden="true"/>{label}</span>)}</div>
-      {cut?<section className="shipping-cut-proposal"><label><input type="checkbox" checked={showCut} onChange={event=>{if(onHeightCut)onHeightCut(pkg.id,event.target.checked);else setLocalDisabled(event.target.checked?disabledCuts.filter(id=>id!==pkg.id):[...disabledCuts,pkg.id]);if(event.target.checked)setTransparent(true);}}/>Aplicar recorte sugerido para cotizar</label>
-        {showCut?<><strong>Recorte sugerido de altura: {number(cut.removableCm)} cm</strong><span>Altura exterior propuesta: {number(cut.externalHeight)} cm · Reducción volumétrica estimada: {number(cut.volumetricSavingKg)} kg.</span><small>La zona naranja y la línea indican una propuesta. Reserva 2 cm sobre el contenido protegido. Almacén debe validar solapas, resistencia y medidas finales. La cotización usa la altura recortada mientras esta opción esté activada.</small></>:null}
+      {cut&&!warehouse?<section className="shipping-cut-proposal"><label><input type="checkbox" checked={showCut} onChange={event=>{if(onHeightCut)onHeightCut(pkg.id,event.target.checked);else setLocalDisabled(event.target.checked?disabledCuts.filter(id=>id!==pkg.id):[...disabledCuts,pkg.id]);if(event.target.checked)setTransparent(true);}}/>Aplicar recorte sugerido para cotizar</label>
+        {showCut?<><strong>Recorte sugerido de altura: {number(cut.removableCm)} cm</strong><span>Altura exterior propuesta: {number(cut.externalHeight)} cm · Reducción volumétrica estimada: {number(cut.volumetricSavingKg)} kg.</span></>:null}
       </section>:null}
-    </div><aside className="shipping-3d-summary" aria-label="Resumen del envío">
+    </div>{warehouse?<aside className="shipping-3d-summary shipping-warehouse-contents" aria-label="Contenido del paquete"><span className="shipping-3d-caption">Contenido del paquete seleccionado</span><strong>{pkg.packagingName}</strong><div className="shipping-warehouse-size">{number(pkg.externalDimensions.length)} × {number(pkg.externalDimensions.width)} × {number(pkg.externalDimensions.height)} cm</div><ul>{contents.map((item,index)=><li key={index}><div><strong>{item.label}</strong>{item.sku?<small>{item.sku}</small>:null}</div><span>{item.count} {item.unit==='ROLLO'?'rollo(s)':item.unit==='CAJA'?'caja(s)':'pieza(s)'}</span></li>)}</ul></aside>:<aside className="shipping-3d-summary" aria-label="Resumen del envío">
       <span className="shipping-3d-caption">Resumen del envío</span>
       <div className="shipping-3d-weight-pair">
         <div><strong className="shipping-3d-weight">{number(plan.metrics.grossWeight)} <small>kg</small></strong><span className="shipping-3d-caption">Peso bruto calculado</span></div>
@@ -179,7 +185,6 @@ export function ShippingPackingViewer({ plan, lines = [], disabledHeightCuts = [
       <dl><div><dt>Paquetes</dt><dd>{plan.packages.length}</dd></div><div><dt>Volumétrico base</dt><dd>{number(effectivePlan.metrics.volumetricWeight)} kg</dd></div></dl>
       <hr/><strong>Paquete seleccionado</strong><dl><div><dt>Contenido</dt><dd>{number(pkg.productsWeight)} kg</dd></div><div><dt>Caja adicional</dt><dd>{number(pkg.packagingWeight)} kg</dd></div><div><dt>Total</dt><dd>{number(pkg.totalWeight)} kg</dd></div></dl>
       <label className="field"><span>Contenido del paquete</span><select value={selected?.id ?? ''} onChange={e=>setSelectedId(e.target.value||null)}><option value="">Seleccionar producto</option>{items.map(item=><option key={item.id} value={item.id}>{item.label} · {item.id}</option>)}</select></label>
-      <p className="shipping-3d-disclaimer">Las masas y medidas pueden incluir estimaciones del catálogo. El volumen adicional configurado se aplica en el resumen final antes de consultar FedEx.</p>
-    </aside></div>
+    </aside>}</div>
   </section>;
 }

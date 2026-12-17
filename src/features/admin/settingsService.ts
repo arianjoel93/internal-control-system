@@ -14,12 +14,6 @@ import type {
 
 export type { AdminUserRole } from '../../lib/types';
 
-export const DESIGNATED_OWNER_EMAIL = 'joeltrincadov@gmail.com';
-
-export function isDesignatedOwnerEmail(email?: string | null) {
-  return email?.trim().toLowerCase() === DESIGNATED_OWNER_EMAIL;
-}
-
 export const adminModules: Array<{ key: AdminModuleKey; label: string }> = [
   { key: 'supports', label: 'Servicios' },
   { key: 'inventory', label: 'Inventario' },
@@ -34,7 +28,7 @@ export const adminModules: Array<{ key: AdminModuleKey; label: string }> = [
 ];
 
 export const visibleAdminModules = adminModules.filter(
-  (module) => !['purchases', 'quoting', 'calculator'].includes(module.key),
+  (module) => !['purchases', 'quoting', 'calculator', 'reports', 'marketing'].includes(module.key),
 );
 
 export type ModulePermissionDraft = Record<
@@ -54,6 +48,7 @@ export type ModuleAccessResult = {
 export type AdminUserType = 'owner' | 'user';
 
 export const adminUserRoles: Array<{ value: AdminUserRole; label: string }> = [
+  { value: 'logistics', label: 'Logística' },
   { value: 'sales_agent', label: 'Agente de ventas' },
   { value: 'manager', label: 'Gerente' },
   { value: 'marketing_agent', label: 'Agente de marketing' },
@@ -118,12 +113,8 @@ type PermissionRow = AdminModulePermission & {
   admin_module_permission_items?: AdminModulePermissionItem[];
 };
 
-export function isPermissionOwner(
-  permission?: Pick<AdminModulePermission, 'email' | 'user_type' | 'role'> | null,
-) {
-  return permission?.role === 'owner' ||
-    permission?.user_type === 'owner' ||
-    isDesignatedOwnerEmail(permission?.email);
+export function isPermissionOwner(permission?: Pick<AdminModulePermission,'role'|'is_active'>|null){
+ return permission?.role==='owner'&&permission.is_active===true;
 }
 
 export async function getModulePermissions() {
@@ -153,24 +144,13 @@ export async function getModulePermissions() {
   })) as AdminUserModulePermissions[];
 }
 
-export async function getCurrentModulePermission(userId: string, email?: string | null) {
+export async function getCurrentModulePermission(userId: string) {
   const directResult = await supabase
     .from('admin_module_permissions')
     .select('*')
     .eq('user_id', userId)
     .maybeSingle();
   let row = directResult.data as unknown as PermissionRow | null;
-
-  if (!row && email) {
-    const emailResult = await supabase
-      .from('admin_module_permissions')
-      .select('*')
-      .ilike('email', email.trim())
-      .maybeSingle();
-    if (!emailResult.error) {
-      row = emailResult.data as unknown as PermissionRow | null;
-    }
-  }
 
   if (row) {
     const itemsResult = await supabase
@@ -231,11 +211,7 @@ export async function getCurrentUserModuleAccess(moduleKey: AdminModuleKey): Pro
     return { can_access: false, visibility_scope: defaultVisibilityScope, user_id: null };
   }
 
-  if (isDesignatedOwnerEmail(user.email)) {
-    return { can_access: true, visibility_scope: 'all', user_id: user.id };
-  }
-
-  const permission = await getCurrentModulePermission(user.id, user.email);
+  const permission = await getCurrentModulePermission(user.id);
   if (permission?.is_active === false) {
     return { can_access: false, visibility_scope: defaultVisibilityScope, user_id: user.id };
   }
@@ -621,6 +597,9 @@ export function applyRolePermissionDefaults(
     };
   }
 
+  if (role === 'logistics') {
+    return {...draft,shipping_quotes:{can_access:true,visibility_scope:'all'}};
+  }
   if (role === 'support_agent') {
     return adminModules.reduce((nextDraft, module) => ({
       ...nextDraft,

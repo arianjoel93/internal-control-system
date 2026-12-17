@@ -1,0 +1,44 @@
+.shipping-heading-info{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.shipping-info{position:relative;display:inline-block;flex:0 0 auto;vertical-align:middle;font-size:13px;font-weight:400;line-height:1.6}
+.shipping-info>summary{display:grid;place-items:center;width:27px;height:27px;border:1px solid transparent;border-radius:50%;color:#64748b;cursor:pointer;list-style:none;background:transparent}
+.shipping-info>summary::-webkit-details-marker{display:none}.shipping-info>summary:hover,.shipping-info[open]>summary{background:#eff6ff;border-color:#dbeafe;color:#2563eb}.shipping-info>summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.shipping-info-popover{position:absolute;z-index:20;top:calc(100% + 8px);right:0;width:min(310px,calc(100vw - 60px));padding:14px 16px;background:#fff;color:#475569;border:1px solid #dbe3ef;box-shadow:0 12px 32px #0f172a20;border-radius:11px;white-space:normal;text-transform:none;letter-spacing:normal}
+.shipping-origin-address{display:flex;align-items:center;gap:8px;color:#64748b;font-size:13px;line-height:1.5}.shipping-origin-address>svg{flex:0 0 auto;color:#2563eb}
+.shipping-history-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:18px 0}.shipping-history-control-buttons{display:flex;gap:8px}.shipping-history-tool{position:relative;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;background:#fff;color:#475569;border:1px solid #dbe3ef;border-radius:10px;box-shadow:none;cursor:pointer}.shipping-history-tool:hover,.shipping-history-tool[aria-expanded=true]{background:#eff6ff;color:#2563eb;border-color:#bfdbfe}.shipping-history-tool>span{position:absolute;right:-5px;top:-5px;display:grid;place-items:center;min-width:16px;height:16px;padding:0 3px;border-radius:10px;background:#2563eb;color:#fff;font-size:10px}
+.shipping-history-search{display:flex;align-items:center;gap:9px;width:min(100%,340px);min-height:40px;padding:0 11px;border:1px solid #bfdbfe;background:#fff;border-radius:10px;color:#64748b}.shipping-history-search input{width:100%;min-width:0;padding:9px 0;border:0;outline:none;box-shadow:none;background:transparent;font-size:13px}.shipping-history-search>svg{flex:0 0 auto}.shipping-history-search button{display:grid;place-items:center;padding:0;border:0;background:transparent;color:#94a3b8;box-shadow:none;cursor:pointer}
+.shipping-history-active-filters{display:flex;gap:8px;flex-wrap:wrap}.shipping-history-active-filters button{display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #dbeafe;border-radius:20px;font-size:11px;color:#2563eb;background:#eff6ff;box-shadow:none;max-width:280px;overflow-wrap:anywhere}
+.shipping-modal-card:has(.shipping-history-filter-form){width:min(460px,94vw);max-width:460px}.shipping-history-filter-form{display:grid;gap:20px;padding-top:14px}.shipping-history-filter-form .field{margin:0}.shipping-history-filter-form select{min-height:42px}.shipping-history-filter-actions{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #e2e8f0;padding-top:18px}.shipping-history-filter-actions button{min-height:40px}
+.shipping-config-panel{max-width:1100px}.shipping-config-panel>.panel-header{padding-bottom:19px;margin-bottom:22px;border-bottom:1px solid #e2e8f0}.shipping-config-panel .compact-form{display:grid;gap:22px}.shipping-config-group{min-width:0;margin:0;padding:21px;border:1px solid #e2e8f0;border-radius:13px;background:#fff}.shipping-config-group legend{display:flex;align-items:center;gap:8px;padding:0 8px;font-size:14px;font-weight:650;color:#334155}.shipping-config-group legend>svg{color:#64748b}.shipping-config-fields{display:flex;align-items:flex-end;flex-wrap:wrap;gap:18px 20px}.shipping-config-fields .field{margin:0;flex:0 1 auto;min-width:0}.shipping-config-fields .field>span{font-size:12px;font-weight:550;color:#475569;margin-bottom:7px}.shipping-config-fields input,.shipping-config-fields select{height:42px;min-height:42px;box-sizing:border-box;width:100%;font-size:13px;border-radius:9px}.shipping-config-environment{width:175px}.shipping-config-account{width:220px}.shipping-config-key{width:360px}.shipping-config-secret{width:100%;max-width:620px}.shipping-config-country{width:95px}.shipping-config-postal{width:155px}.shipping-config-state{width:200px}.shipping-config-city{width:265px}.shipping-config-currency{width:110px}.shipping-config-weight{width:300px}.shipping-config-help{display:block;color:#64748b;font-size:11px;margin-top:13px}
+.shipping-config-panel .shipping-credential-status{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:21px}.shipping-config-panel .shipping-secret-row{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:12px 14px;border:1px solid #edf2f7;border-radius:9px;background:#f8fafc;min-width:0}.shipping-config-panel .shipping-secret-row>span{font-size:10px;letter-spacing:.02em;color:#64748b}.shipping-config-panel .shipping-secret-row>strong{font-size:12px;overflow-wrap:anywhere;color:#334155}.shipping-config-panel .shipping-secret-row>small{display:none}
+.shipping-config-panel .shipping-final-packaging-card{display:grid;gap:17px;box-shadow:none}.shipping-config-panel .shipping-final-packaging-card h3{font-size:14px;margin:0}.shipping-config-panel .shipping-final-packaging-card .form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,140px));justify-content:start;gap:14px}.shipping-config-panel .shipping-final-packaging-card>.field{width:210px;max-width:100%}.shipping-config-panel .shipping-final-packaging-card .field>span{font-size:12px}.shipping-config-panel .shipping-final-packaging-card input[type=number]{height:42px}.shipping-config-panel .check-field{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;font-size:12px;color:#475569}.shipping-config-panel .check-field input{width:17px;height:17px;flex:0 0 17px;accent-color:#2563eb}.shipping-config-panel .form-actions{display:flex;flex-wrap:wrap;gap:12px;padding-top:18px;border-top:1px solid #e2e8f0}.shipping-config-panel .form-actions button{min-height:42px}
+@media(max-width:600px){.shipping-config-group{padding:16px}.shipping-config-fields{gap:15px 12px}.shipping-config-key,.shipping-config-secret,.shipping-config-city,.shipping-config-weight{width:100%;max-width:none}.shipping-config-account{width:calc(100% - 1px)}.shipping-config-environment{width:175px}.shipping-config-state{width:100%;max-width:250px}.shipping-config-panel .shipping-credential-status{grid-template-columns:1fr;gap:7px}.shipping-config-panel .shipping-secret-row{flex-direction:row;align-items:center;justify-content:space-between}.shipping-config-panel .shipping-final-packaging-card .form-grid{grid-template-columns:repeat(2,minmax(0,140px))}.shipping-history-search{flex-basis:100%;order:3}.shipping-info-popover{position:fixed;left:20px;right:20px;top:auto;width:auto;margin-top:8px}}
+.shipping-info-popover{padding-right:38px}.shipping-info-close{position:absolute;right:9px;top:10px;display:grid;place-items:center;width:22px;height:22px;padding:0;background:transparent;border:0;color:#94a3b8;border-radius:5px;box-shadow:none;cursor:pointer}.shipping-info-close:hover{background:#f1f5f9;color:#475569}@media(max-width:600px){.shipping-info-popover{bottom:20px;top:auto;max-height:50vh;overflow-y:auto;margin:0}}
+.shipping-quotes-shell .shipping-catalog-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.shipping-quotes-shell .shipping-catalog-row-actions .shipping-catalog-icon {
+  flex: 0 0 34px;
+  margin: 0;
+}
+@media (min-width: 901px) {
+  .shipping-quotes-shell .shipping-dimensions-table th:last-child,
+  .shipping-quotes-shell .shipping-dimensions-table td:last-child {
+    width: 112px;
+    min-width: 112px;
+    box-sizing: border-box;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .shipping-quotes-shell .shipping-dimensions-table td {
+    vertical-align: middle;
+  }
+}
+@media (max-width: 900px) {
+  .shipping-quotes-shell .shipping-catalog-row-actions .shipping-catalog-icon {
+    flex-basis: 44px;
+  }
+}

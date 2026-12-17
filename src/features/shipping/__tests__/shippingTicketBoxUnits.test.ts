@@ -1,0 +1,5 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {resolveShippingQuantity} from '../../../../supabase/functions/_shared/shipping-packing.ts';
+for(const [sku,name] of [['057060PT011P0000CPC108','PAPEL TICKET TERMICO, 57MM*60MM CAJA/108 PZAS'],['075045PT011P0000CSC192','CAJA C/192 ROLL 3" PAPEL TICKET TÉRMICO PARA RIBETEC RT-320PB'],['RPRT5045','PAPEL TICKET TÉRMICO FONDEADO, 50MM*45MM, CAJA/100 ROLLOS']]){
+ test('ticket unit is a closed box: '+sku,()=>{const result=resolveShippingQuantity({sku,productName:name,quantity:1,uom:'Unidades'});assert.equal(result.physicalUnit,'CAJA');assert.equal(result.physicalQuantity,1);assert.equal(result.prepacked,true);assert.equal(result.error,null);assert.ok(resolveShippingQuantity({sku,productName:name,quantity:1,uom:'Rollos'}).error);});
+}
+test('normal label roll conversion remains 2.5 millares per roll',()=>{const q=resolveShippingQuantity({sku:'051025TD011P0000C1P2K5',productName:'ETIQUETA 51*25 R2.5K',quantity:5,uom:'Millares'});assert.equal(q.physicalQuantity,2);assert.equal(q.physicalUnit,'ROLLO');});

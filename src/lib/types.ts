@@ -283,6 +283,7 @@ export type PolicyClientWithServices = PolicyClient & {
 };
 
 export type AdminUserRole =
+  | 'logistics'
   | 'sales_agent'
   | 'manager'
   | 'marketing_agent'
@@ -293,6 +294,7 @@ export type AdminUserRole =
 export type AdminUserStatus = 'active' | 'inactive';
 
 export const ADMIN_USER_ROLE_LABELS: Record<AdminUserRole, string> = {
+  logistics: 'Logística',
   sales_agent: 'Agente de ventas',
   manager: 'Gerente',
   marketing_agent: 'Agente de marketing',
@@ -669,6 +671,14 @@ export type ShippingAddressSnapshot = {
 };
 
 export type ShippingQuoteRow = {
+  logistics_status?: 'PENDING'|'PREPARING'|'CONFIRMED'|'DISPATCHED';
+  submitted_at?: string;
+  dispatched_at?: string|null;
+  preparation_id?: string;
+  submitted_cost_mxn?: number|null;
+  submitted_rate?: ShippingQuoteRateRow;
+  submission_token?: string|null;
+  user_name?: string | null;
   id: string;
   quote_number: string;
   user_id: string;

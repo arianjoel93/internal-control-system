@@ -1,3 +1,6 @@
+import {ShippingInfo} from './ShippingInfo';
+import {packingLineIssues} from './packingLineValidation';
+import {isServicePackingLine} from '../../../supabase/functions/_shared/shipping-packing';
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Box, Pencil, Plus, Save, Trash2 } from 'lucide-react';
@@ -12,10 +15,10 @@ import { normalizeLogisticsMetadata } from '../../../supabase/functions/_shared/
 import { ShippingLogisticsFields } from './ShippingLogisticsFields';
 import { ShippingPackingViewer } from './ShippingPackingViewer';
 
-export function PackingModal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+export function PackingModal({ title, children, onClose, autoFocus = false }: { title: string; children: React.ReactNode; onClose: () => void; autoFocus?: boolean }) {
   return createPortal(<div className="shipping-packing-modal-backdrop" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="shipping-packing-modal" role="dialog" aria-modal="true" aria-label={title} onKeyDown={e => { if (e.key === 'Escape') onClose(); }}>
-      <div className="shipping-packing-toolbar"><h3>{title}</h3><button type="button" className="secondary-button" aria-label="Cerrar" onClick={onClose}>Cerrar</button></div>
+      <div className="shipping-packing-toolbar"><h3>{title}</h3><button type="button" className="secondary-button" aria-label="Cerrar" autoFocus={autoFocus} onClick={onClose}>Cerrar</button></div>
       {children}
     </div>
   </div>, document.body);
@@ -41,7 +44,7 @@ export function PhysicalRulesFields({ value, onChange }: { value: ShippingPhysic
   </div>;
 }
 
-export function ShippingProductInputs({ lines, isAdmin, onChange }: { lines: ShippingOrderLine[]; isAdmin: boolean; onChange: (line: ShippingOrderLine) => void }) {
+export function ShippingProductInputs({ lines, isAdmin, simplifyForSales = false, onChange }: { lines: ShippingOrderLine[]; isAdmin: boolean; simplifyForSales?: boolean; onChange: (line: ShippingOrderLine) => void }) {
   const [editing, setEditing] = useState<ShippingOrderLine | null>(null);
   const [permanent, setPermanent] = useState(false);
   const [search, setSearch] = useState('');
@@ -58,13 +61,13 @@ export function ShippingProductInputs({ lines, isAdmin, onChange }: { lines: Shi
     {lines.length > 8 ? <input aria-label="Buscar producto" placeholder="Buscar producto o referencia" value={search} onChange={e => { setSearch(e.target.value);setPage(0); }} /> : null}
     <div className="shipping-packing-product-list">
       {visible.slice(safePage*8,safePage*8+8).map(line => {
-        const missing = normalizePackingLines([line]).missingLines.length > 0;
+        const missing = packingLineIssues(line).length > 0;
         const conversion = resolveShippingQuantity(line);
         return <div key={line.lineId} className="shipping-packing-product">
           <div><span>{line.productName}</span><small>{line.sku || 'Sin referencia'} · {line.quantity} {line.uom || 'unidades comerciales'}</small>
             {conversion.error ? <small className="form-error" role="alert">{conversion.error}</small> : <small>{line.quantity} {line.uom || 'unidades'} → {conversion.physicalQuantity} {conversion.physicalUnit === 'ROLLO' ? 'rollo(s)' : conversion.physicalUnit === 'CAJA' ? 'caja(s)' : 'pieza(s)'} para envío{conversion.prepacked ? ' · empaque original cerrado' : ''}</small>}
-            {line.logisticsMetadata ? <small>Peso: {line.logisticsMetadata.weight_origin === 'ESTIMATED' ? 'estimado' : line.logisticsMetadata.weight_origin === 'MEASURED' ? 'medido' : 'declarado / sin verificar'} · Medidas: {line.logisticsMetadata.dimensions_origin === 'ESTIMATED' ? 'estimadas' : line.logisticsMetadata.dimensions_origin === 'MEASURED' ? 'medidas' : 'declaradas / sin verificar'}</small> : null}
-            <small className={missing ? 'form-error' : ''}>{missing ? 'Datos físicos incompletos' : `${line.lengthCm} × ${line.widthCm} × ${line.heightCm} cm · ${line.weightKg} kg por unidad`}</small></div>
+            {!simplifyForSales && line.logisticsMetadata ? <small>Peso: {line.logisticsMetadata.weight_origin === 'ESTIMATED' ? 'estimado' : line.logisticsMetadata.weight_origin === 'MEASURED' ? 'medido' : 'declarado / sin verificar'} · Medidas: {line.logisticsMetadata.dimensions_origin === 'ESTIMATED' ? 'estimadas' : line.logisticsMetadata.dimensions_origin === 'MEASURED' ? 'medidas' : 'declaradas / sin verificar'}</small> : null}
+            {!simplifyForSales?<small className={missing ? 'form-error' : ''}>{missing ? 'Datos físicos incompletos' : `${line.lengthCm} × ${line.widthCm} × ${line.heightCm} cm · ${line.weightKg} kg por unidad`}</small>:missing?<small className="form-error">Pendiente de completar</small>:null}</div>
           <button type="button" className="secondary-button" onClick={() => {save.reset();setEditing({...line});setPermanent(false);}}><Pencil size={14} />{missing ? 'Completar' : 'Editar'}</button>
         </div>;
       })}
@@ -73,19 +76,20 @@ export function ShippingProductInputs({ lines, isAdmin, onChange }: { lines: Shi
     {editing ? <PackingModal title="Datos físicos del producto" onClose={() => { if(!save.isPending)setEditing(null); }}>
       <form onSubmit={e => {
         e.preventDefault();
-        if(normalizePackingLines([editing]).missingLines.length)return;
+        if(packingLineIssues(editing).length)return;
         if(permanent) save.mutate({ id: editing.physicalProductId ?? undefined, sku: editing.sku!, product_name: editing.productName,
           length_cm: editing.lengthCm!,width_cm:editing.widthCm!,height_cm:editing.heightCm!,unit_weight_kg:editing.weightKg,
           can_rotate:editing.canRotate,stackable:editing.canStack,fragile:editing.fragile,requires_individual_package:editing.shipAlone,
           can_combine:editing.canCombine,packaging_group:editing.packingGroup,protection_margin_cm:editing.protectionMarginCm,
-          logistics_metadata: editing.logisticsMetadata });
+          logistics_metadata: { ...(editing.logisticsMetadata ?? normalizeLogisticsMetadata(null, {length_cm:editing.lengthCm,width_cm:editing.widthCm,height_cm:editing.heightCm,unit_weight_kg:editing.weightKg})), commercial_unit: editing.uom } });
         else {onChange(editing);setEditing(null);}
       }}>
         <p>{editing.productName} · {editing.sku ?? 'Sin referencia'}</p>
         <div className="shipping-packing-fields"><PackingNumber label="Cantidad comercial de esta cotización" min={0.000001} value={editing.quantity} onChange={v=>setEditing({...editing,quantity:v??0})}/>
-          <label className="field"><span>Unidad comercial de la cantidad</span><select value={editing.uom??''} onChange={e=>setEditing({...editing,uom:e.target.value})}>
-            {editing.uom&&!['Millares','Rollos','Unidades','Cajas'].includes(editing.uom)?<option value={editing.uom}>{editing.uom}</option>:null}<option value="">Seleccionar unidad</option><option>Millares</option><option>Rollos</option><option>Unidades</option><option>Cajas</option></select></label></div>
-        <p className="shipping-product-editor-help">La cantidad y unidad se ajustan solo en esta cotización. Un rollo de 2K5 equivale a 2.5 millares; no a un millar.</p>
+          <label className="field"><span>Unidad comercial de la cantidad</span><select value={editing.uom??''} onChange={e=>setEditing({...editing,uom:e.target.value,logisticsMetadata:{...(editing.logisticsMetadata??normalizeLogisticsMetadata(null,{length_cm:editing.lengthCm,width_cm:editing.widthCm,height_cm:editing.heightCm,unit_weight_kg:editing.weightKg})),commercial_unit:e.target.value}})}>
+            {editing.uom&&!['Millares','Rollos','Unidades','Cajas','Servicio'].includes(editing.uom)?<option value={editing.uom}>{editing.uom}</option>:null}<option value="">Seleccionar unidad</option><option>Millares</option><option>Rollos</option><option>Unidades</option><option>Cajas</option><option>Servicio</option></select></label></div>
+        <p className="shipping-product-editor-help">La cantidad se ajusta solo en esta cotización. Al guardar en la base de productos, también se conserva la unidad comercial para próximas consultas. No se modifica Odoo.</p>
+        {isServicePackingLine(editing) ? <p className="shipping-product-editor-help" role="status">Este producto es un servicio: no se incluirá en el embalaje ni sumará peso o volumen al envío.</p> : <>
         <div className="shipping-packing-fields">
           <PackingNumber label="Largo (cm)" min={0.001} value={editing.lengthCm} onChange={v=>setEditing({...editing,lengthCm:v})} />
           <PackingNumber label="Ancho (cm)" min={0.001} value={editing.widthCm} onChange={v=>setEditing({...editing,widthCm:v})} />
@@ -98,8 +102,10 @@ export function ShippingProductInputs({ lines, isAdmin, onChange }: { lines: Shi
           onChange={p=>setEditing({...editing,canRotate:p.can_rotate??editing.canRotate,canStack:p.stackable??editing.canStack,fragile:p.fragile??editing.fragile,
             shipAlone:p.requires_individual_package??editing.shipAlone,canCombine:p.can_combine??editing.canCombine,
             packingGroup:p.packaging_group!==undefined?p.packaging_group:editing.packingGroup,protectionMarginCm:p.protection_margin_cm??editing.protectionMarginCm})} />
+        </>}
         {isAdmin && editing.sku ? <label className="shipping-packing-checks"><input type="checkbox" checked={permanent} onChange={e=>setPermanent(e.target.checked)} />Guardar también en la base de productos de Supabase</label>:null}
         <p className="shipping-quotes-muted">Los cambios temporales se usan en esta cotización. El peso debe ser físico, sin sustituirlo por el peso volumétrico.</p>
+        {packingLineIssues(editing).map(issue=><p key={issue} role="alert" className="form-error">{issue}</p>)}
         {save.error?<p className="form-error">{save.error.message}</p>:null}
         <div className="shipping-packing-actions"><button disabled={save.isPending} type="submit"><Save size={16}/>{save.isPending?'Guardando...':'Aplicar datos'}</button></div>
       </form>
@@ -113,6 +119,7 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
   onStrategy:(s:PackingStrategy)=>void; onAssignments:(a:PackingAssignment[])=>void; onRecalculate:()=>void;
 }) {
   const [newBox,setNewBox]=useState('');
+  const [presentationsOpen,setPresentationsOpen]=useState(false);
   const [ownUnit,setOwnUnit]=useState<string|null>(null);
   const [page,setPage]=useState(0);
   const units=normalizePackingLines(lines).units;
@@ -137,9 +144,9 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
   }
   return <section className="shipping-packing-workspace">
     {plan.errors.map((error, index) => <p role="alert" className="form-error" key={index}>{error}</p>)}
-    <div className="shipping-packing-toolbar"><div><h3>Distribución propuesta del envío</h3><p>{PACKING_ENGINE_LABELS[engine]} · Valida el contenido de cada caja antes de cotizar.</p></div><Box size={24}/></div>
-    {alternatives ? <section className="shipping-presentation-options" aria-label="Alternativas de presentación completa y sobrantes">
-      <h4>Cajas completas y rollos sobrantes</h4>
+    <div className="shipping-packing-toolbar"><div><h3 className="shipping-heading-info">Distribución propuesta del envío<ShippingInfo label="Información sobre presentaciones">La comparación se activa cuando la cantidad alcanza una presentación completa configurada. En los datos físicos del producto puedes registrar los rollos por caja, medidas exteriores y peso bruto del proveedor.</ShippingInfo></h3><p>{PACKING_ENGINE_LABELS[engine]} · Valida el contenido de cada caja antes de cotizar.</p></div><Box size={24}/></div>
+    {alternatives?<div className="shipping-presentation-action"><button type="button" className="secondary-button" aria-haspopup="dialog" onClick={()=>setPresentationsOpen(true)}><Box size={17}/>Comparar cajas y sobrantes</button></div>:null}
+    {alternatives && presentationsOpen ? <PackingModal title="Cajas completas y rollos sobrantes" autoFocus onClose={()=>setPresentationsOpen(false)}><section className="shipping-presentation-options" aria-label="Alternativas de presentación completa y sobrantes">
       <p>Propuestas aproximadas, sin comparación de tarifas. Las cajas del proveedor permanecen cerradas.</p>
       <div className="shipping-packing-fields">{([
         ['Una caja exterior', alternatives.outer], ['Presentaciones separadas y sobrantes', alternatives.separate],
@@ -148,14 +155,13 @@ export function ShippingPackingWorkspace({plan,lines,assignments,packageTypes,st
         {candidate?.status === 'READY_FOR_QUOTE' ? <>
           <p>{candidate.metrics.packageCount} paquete(s) · {fmtPacking(candidate.metrics.grossWeight)} kg brutos · {fmtPacking(candidate.metrics.volumetricWeight)} kg volumétricos</p>
           {candidate.packages.map(p => <small key={p.id}>{p.packagingName}: {p.externalDimensions.length} × {p.externalDimensions.width} × {p.externalDimensions.height} cm · {fmtPacking(p.totalWeight)} kg<br /></small>)}
-          <button type="button" className="secondary-button" onClick={() => onAssignments(assignmentsFromPlan(candidate))}>Usar esta distribución</button>
+          <button type="button" className="secondary-button" onClick={() => {onAssignments(assignmentsFromPlan(candidate));setPresentationsOpen(false);}}>Usar esta distribución</button>
         </> : <p>No se encontró un acomodo válido con los datos y cajas disponibles.</p>}
       </div>)}</div>
-    </section> : engine === 'SOL_1_1' ? <p className="shipping-quotes-muted">Sol compara acomodos completos, cajas propias y embalajes disponibles conforme a la estrategia elegida.</p> : <p className="shipping-quotes-muted">La comparación se activa cuando la cantidad alcanza una presentación completa configurada. En los datos físicos del producto puedes registrar los rollos por caja, medidas exteriores y peso bruto del proveedor.</p>}
-    <p className="shipping-quotes-muted">{packingStrategyDescriptions[strategy]}</p>
+    </section></PackingModal> : null}
     <ShippingPackingViewer plan={plan} lines={lines} disabledHeightCuts={disabledHeightCuts} onHeightCut={onHeightCut} />
     <div className="shipping-packing-toolbar">
-      <label className="field"><span>Estrategia</span><select value={strategy} onChange={e=>onStrategy(e.target.value as PackingStrategy)}>{Object.entries(packingStrategyLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+      <label className="field"><span className="shipping-heading-info">Estrategia<ShippingInfo label="Información sobre la estrategia">{packingStrategyDescriptions[strategy]}</ShippingInfo></span><select aria-label="Estrategia" value={strategy} onChange={e=>onStrategy(e.target.value as PackingStrategy)}>{Object.entries(packingStrategyLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
       <button type="button" className="secondary-button" onClick={onRecalculate}>Volver a optimizar</button>
     </div>
     <div className="shipping-packing-metrics"><span>{plan.metrics.articleCount} artículos</span><span>{plan.metrics.packageCount} paquetes</span><span>{fmtPacking(plan.metrics.grossWeight)} kg brutos</span><span>{fmtPacking(plan.metrics.averageUtilization)} % ocupación</span><span>{plan.metrics.unpackedCount} pendientes</span></div>

@@ -33,25 +33,14 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Sesion no valida.' }, 401);
     }
 
-    const normalizedEmail = user.email?.trim().toLowerCase() ?? '';
     const permissionResult = await adminClient
       .from('admin_module_permissions')
       .select('*')
       .eq('user_id', user.id)
       .maybeSingle();
-    let permission = permissionResult.data;
+    const permission = permissionResult.data;
 
     if (permissionResult.error) throw permissionResult.error;
-
-    if (!permission && normalizedEmail) {
-      const emailResult = await adminClient
-        .from('admin_module_permissions')
-        .select('*')
-        .ilike('email', normalizedEmail)
-        .maybeSingle();
-      if (emailResult.error) throw emailResult.error;
-      permission = emailResult.data;
-    }
 
     if (!permission) {
       return jsonResponse({ data: null });

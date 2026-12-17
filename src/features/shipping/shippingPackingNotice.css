@@ -1,0 +1,24 @@
+.shipping-packing-notice {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 22px;
+  margin: 0 0 16px;
+  border: 1px solid #e4d5b6;
+  border-left: 4px solid #a87929;
+  border-radius: 16px;
+  background: #fffcf5;
+  color: #463d2b;
+}
+.shipping-packing-notice-icon { display: grid; place-items: center; flex: 0 0 46px; height: 46px; border-radius: 14px; background: #f4e9d0; color: #946820; }
+.shipping-packing-notice-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: #846a3d; }
+.shipping-packing-notice h3 { margin: 6px 0 10px; font-size: 19px; }
+.shipping-packing-notice p { margin: 0 0 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.shipping-packing-notice .shipping-packing-notice-help { color: #716b60; font-size: 14px; max-width: 760px; }
+.shipping-packing-notice button { margin-top: 6px; }
+@media (max-width: 520px) {
+  .shipping-packing-notice { gap: 12px; padding: 16px; }
+  .shipping-packing-notice-icon { flex-basis: 36px; height: 36px; border-radius: 10px; }
+  .shipping-packing-notice h3 { font-size: 17px; }
+}

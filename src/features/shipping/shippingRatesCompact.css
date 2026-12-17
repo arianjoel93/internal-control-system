@@ -1,0 +1,55 @@
+/* Rates only: inherit the application's existing palette and button colors. */
+.shipping-quotes-shell .shipping-wizard-grid.is-rates { grid-template-columns: minmax(0,1fr); }
+.shipping-quotes-shell .is-rates > .shipping-quote-form-panel { grid-column: 1 / -1; padding: 22px; }
+.shipping-quotes-shell .is-rates > .shipping-quote-form-panel > .panel-header { display: none; }
+.shipping-quotes-shell .is-rates .shipping-rate-panel { padding: 0; border: 0; box-shadow: none; background: transparent; }
+.shipping-quotes-shell .shipping-rates-overview { position:relative; display:flex; align-items:center; gap:18px; flex-wrap:wrap; padding:17px 18px; border:1px solid var(--shipping-line); border-radius:12px; margin-bottom:25px; background:var(--color-bg-primary); }
+.shipping-quotes-shell .shipping-rates-overview>.shipping-info { position:static; }
+.shipping-quotes-shell .shipping-rates-overview .shipping-info-popover { right:12px; max-width:calc(100% - 24px); }
+.shipping-rates-route { display:flex; gap:12px; align-items:center; flex:1 1 250px; min-width:0; }
+.shipping-rates-route>svg { flex-shrink:0; color:#326fda; }
+.shipping-rates-route>div { min-width:0; }
+.shipping-rates-route small { display:block; margin-bottom:4px; }
+.shipping-rates-route strong { display:block; overflow-wrap:anywhere; font-size:14px; }
+.shipping-rates-route strong>span { margin-inline:9px; }
+.shipping-rates-fact { display:flex; gap:8px; align-items:center; border-left:1px solid var(--shipping-line); padding-left:16px; font-size:12px; }
+.shipping-quotes-shell .shipping-rates-overview>button { min-height:40px; font-size:12px; }
+.shipping-quotes-shell .shipping-rates-title { margin-bottom:20px; padding-bottom:0; border:0; }
+.shipping-rates-title h2 { display:flex; align-items:center; gap:10px; }
+.shipping-quotes-shell .shipping-rates-compact { display:flex; flex-direction:column; gap:0; }
+.shipping-rates-columns { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:20px; padding:13px 18px; font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.04em; border-bottom:1px solid var(--shipping-line); }
+.shipping-quotes-shell .shipping-rates-compact .shipping-rate-card { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:12px 20px; align-items:center; margin-top:6px; padding:17px 18px; border:1px solid transparent; border-bottom-color:var(--shipping-line); border-radius:9px; background:transparent; box-shadow:none; }
+.shipping-quotes-shell .shipping-rates-compact .shipping-rate-card[data-selected=true] { background:#edf4ff; border-color:#326fda; }
+.shipping-quotes-shell .shipping-rates-compact .shipping-rates-service { display:flex; justify-content:flex-start; align-items:center; flex-wrap:wrap; gap:10px; min-width:0; }
+.shipping-rates-service>div { min-width:0; }
+.shipping-rates-service strong { overflow-wrap:anywhere; }
+.shipping-quotes-shell .shipping-rates-service input[type=radio] { flex:0 0 auto; width:18px; height:18px; margin:0; padding:0; accent-color:#326fda; }
+.shipping-rates-service>svg { flex-shrink:0; }
+.shipping-quotes-shell .shipping-rates-best { font-size:10px; padding:4px 8px; border-radius:99px; background:var(--color-success-bg); color:var(--color-success); }
+.shipping-quotes-shell .shipping-rates-compact .shipping-rates-price { display:flex; align-items:center; }
+.shipping-quotes-shell .shipping-rates-compact .shipping-rate-total strong { font-size:17px; color:var(--shipping-ink); }
+.shipping-quotes-shell .shipping-rates-delivery { font-size:13px; }
+.shipping-rates-details { grid-column:1/-1; font-size:12px; }
+.shipping-rates-details>summary { width:fit-content; cursor:pointer; font-size:11px; opacity:.75; padding-top:3px; }
+.shipping-rates-details[open]>summary { margin-bottom:12px; }
+.shipping-rates-details>.shipping-rate-message,.shipping-rates-details>.shipping-rate-conversion,.shipping-rates-details>small { display:block; margin-top:7px; }
+.shipping-rate-list:not(.shipping-rates-compact) .shipping-rates-details>summary { display:none; }
+.shipping-quotes-shell .shipping-rates-actions { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; border-top:1px solid var(--shipping-line); margin-top:25px; padding-top:20px; }
+.shipping-quotes-shell .shipping-rates-actions .shipping-preparation-send { display:flex; flex:0 1 auto; width:auto; align-items:center; flex-wrap:wrap; margin:0 0 0 auto; padding:0; border:0; background:transparent; gap:10px; }
+.shipping-quotes-shell .shipping-rates-actions .shipping-preparation-send>button,.shipping-quotes-shell .shipping-rates-requote button { background:#326fda; border-color:#326fda; color:#fff; }
+.shipping-quotes-shell .shipping-rates-actions button { min-height:42px; }
+.shipping-quotes-shell .shipping-rates-requote { display:flex; justify-content:flex-end; }
+.shipping-quotes-shell .shipping-rate-panel:has(.shipping-rates-compact) .shipping-rates-requote { display:none; }
+@media(max-width:700px) {
+ .shipping-quotes-shell .is-rates > .shipping-quote-form-panel { padding:14px; }
+ .shipping-quotes-shell .shipping-rates-overview { gap:14px; padding:14px; }
+ .shipping-rates-route { flex-basis:100%; }
+ .shipping-rates-fact { border:0; padding:0; }
+ .shipping-rates-columns { display:none; }
+ .shipping-quotes-shell .shipping-rates-compact .shipping-rate-card { grid-template-columns:minmax(0,1fr) auto; gap:12px; padding:15px 12px; border-color:var(--shipping-line); margin-top:12px; }
+ .shipping-rates-service { grid-column:1/-1; }
+ .shipping-rates-delivery { text-align:right; }
+ .shipping-quotes-shell .shipping-rates-actions { align-items:stretch; }
+ .shipping-rates-actions>button,.shipping-rates-actions .shipping-preparation-send { flex:1 1 160px; }
+ .shipping-rates-actions .shipping-preparation-send>button { width:100%; }
+}

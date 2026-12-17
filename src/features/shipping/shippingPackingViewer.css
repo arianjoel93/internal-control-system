@@ -37,7 +37,13 @@
 .shipping-3d-package-picker button span { font-size: .75rem; }
 .shipping-3d-layout { display: grid; grid-template-columns: minmax(0,1.75fr) minmax(350px,1fr); gap: 20px; align-items: start; }
 .shipping-3d-main { min-width: 0; }
-.shipping-quotes-shell .shipping-packing-box-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,330px),1fr)); gap: 18px; align-items: start; }
+/* Keep even a single package card at the responsive column width. */
+.shipping-quotes-shell .shipping-packing-workspace { container-type: inline-size; container-name: shipping-package-workspace; }
+.shipping-quotes-shell .shipping-packing-box-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; align-items: start; }
+.shipping-quotes-shell .shipping-packing-box-list > .shipping-packed-box { min-width: 0; overflow-wrap: anywhere; }
+.shipping-quotes-shell .shipping-packing-box-list .field, .shipping-quotes-shell .shipping-packing-box-list select { min-width: 0; max-width: 100%; }
+@container shipping-package-workspace (min-width:600px) { .shipping-quotes-shell .shipping-packing-box-list { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@container shipping-package-workspace (min-width:900px) { .shipping-quotes-shell .shipping-packing-box-list { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 .shipping-quotes-shell .shipping-order-lookup .shipping-postal-row { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; width: fit-content; max-width: 100%; }
 .shipping-quotes-shell .shipping-order-lookup .shipping-postal-row input { width: 300px; max-width: 300px; flex: 0 1 300px; min-width: 0; }
 .shipping-quotes-shell .shipping-order-lookup .shipping-postal-row button { flex: 0 0 auto; width: auto; white-space: nowrap; }
