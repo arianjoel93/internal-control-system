@@ -310,6 +310,12 @@ function AdminDashboard({ session }: { session: Session }) {
             "shipping_quotes",
           ),
         };
+  // Pausa reversible de módulos comerciales (Odoo solo cotizador).
+  const commercialModulesEnabled = false as boolean;
+  if (!commercialModulesEnabled) {
+    moduleAccess.reports.can_access = false;
+    moduleAccess.marketing.can_access = false;
+  }
   const canAccessSalesReports = moduleAccess.reports.can_access;
   const canOpenReports = canAccessSalesReports;
   const canManageReportsSettings = owner || currentRole === "manager";
