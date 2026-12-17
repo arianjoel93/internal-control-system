@@ -8,6 +8,13 @@ import { preparedKey } from '../odoo-sales-report/prepared-summary.ts';
 import { buildReportPartitions,createReportPartitionAccumulator,prepareExecutiveDataset } from './model.generated.js';
 
 Deno.serve(async(req) => {
+  // TECTRONIC: pausa reversible de módulos comerciales (Odoo solo cotizador).
+  if (true as boolean) {
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-report-cron-token', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+    return new Response(JSON.stringify({ error: 'Modulo temporalmente deshabilitado.', code: 'COMMERCIAL_MODULE_DISABLED' }), { status: 403, headers });
+  }
+
   if(req.method!=='POST') return Response.json({error:'Método no permitido.'},{status:405});
   const key = resolveServiceKey();
   const db = createClient(Deno.env.get('SUPABASE_URL'),key);
