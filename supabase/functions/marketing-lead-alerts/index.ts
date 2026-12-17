@@ -21,6 +21,13 @@ type AdminClient = ReturnType<typeof createClient>;
 type OdooConnection = { apiKey: string; database: string; odooUrl: string; uid: number };
 
 Deno.serve(async (req) => {
+  // TECTRONIC: pausa reversible de módulos comerciales (Odoo solo cotizador).
+  if (true as boolean) {
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-report-cron-token', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+    return new Response(JSON.stringify({ error: 'Modulo temporalmente deshabilitado.', code: 'COMMERCIAL_MODULE_DISABLED' }), { status: 403, headers });
+  }
+
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return respond({ error: 'Método no permitido.' }, 405);
 
