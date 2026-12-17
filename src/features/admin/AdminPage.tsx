@@ -1,6 +1,8 @@
 import {
   type FormEvent,
   type ReactNode,
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -19,7 +21,6 @@ import {
   ListChecks,
   LogOut,
   Mail,
-  Megaphone,
   Plus,
   Printer,
   Search,
@@ -36,7 +37,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Session } from "@supabase/supabase-js";
 import { useSearchParams } from "react-router-dom";
 import { EmptyState } from "../../components/EmptyState";
-import { OdooLoadingModal } from "../../components/OdooLoadingModal";
 import { formatDate } from "../../lib/dates";
 import {
   MAX_SUPPORT_IMAGES,
@@ -94,18 +94,6 @@ import {
 import { SupportReports } from "../support/SupportReports";
 import { SupportDetails } from "../support/SupportDetails";
 import { SupportForm } from "./SupportForm";
-import { InventoryDashboard } from "./InventoryDashboard";
-import { PolicyDashboard } from "./PolicyDashboard";
-import { ShippingQuotesDashboard } from "../shipping/ShippingQuotesDashboard";
-import { MarketingDashboard } from "../marketing/MarketingDashboard";
-import { FormsDashboard } from "../forms/FormsDashboard";
-import {
-  buildDefaultFilters,
-  ReportsDashboard,
-} from "../reports/ReportsDashboard";
-import { getCommercialDataset } from "../reports/reportsService";
-import { saveStoredCommercialDataset } from "../reports/reportsDatasetCache";
-import type { ReportRequestedDomain } from "../reports/odooSalesCore";
 import { SidebarUserFooter } from "./SidebarUserFooter";
 import {
   visibleAdminModules,
@@ -128,14 +116,18 @@ import {
   type SupportMailerSettingsDraft,
 } from "./settingsService";
 
+// Módulos operativos bajo demanda; no cargar Reportes ni Marketing desde el panel.
+const InventoryDashboard = lazy(() => import("./InventoryDashboard").then((m) => ({ default: m.InventoryDashboard })));
+const PolicyDashboard = lazy(() => import("./PolicyDashboard").then((m) => ({ default: m.PolicyDashboard })));
+const ShippingQuotesDashboard = lazy(() => import("../shipping/ShippingQuotesDashboard").then((m) => ({ default: m.ShippingQuotesDashboard })));
+const FormsDashboard = lazy(() => import("../forms/FormsDashboard").then((m) => ({ default: m.FormsDashboard })));
+
 type AdminSection = "reports" | "register" | "manufacturers" | "events" | "agents";
 type AdminModule =
   | "home"
   | "supports"
   | "inventory"
   | "policies"
-  | "reports"
-  | "marketing"
   | "forms"
   | "shipping_quotes"
   | "settings";
@@ -144,8 +136,6 @@ type ModuleAccess = {
   supports: { can_access: boolean; visibility_scope: "all" | "own" };
   inventory: { can_access: boolean; visibility_scope: "all" | "own" };
   policies: { can_access: boolean; visibility_scope: "all" | "own" };
-  reports: { can_access: boolean; visibility_scope: "all" | "own" };
-  marketing: { can_access: boolean; visibility_scope: "all" | "own" };
   forms: { can_access: boolean; visibility_scope: "all" | "own" };
   shipping_quotes: { can_access: boolean; visibility_scope: "all" | "own" };
 };
@@ -180,8 +170,6 @@ function normalizeAdminModule(value: string | null): AdminModule | null {
     value === "supports" ||
     value === "inventory" ||
     value === "policies" ||
-    value === "reports" ||
-    value === "marketing" ||
     value === "forms" ||
     value === "shipping_quotes" ||
     value === "settings"
@@ -244,10 +232,8 @@ function AdminApp() {
 
 function AdminDashboard({ session }: { session: Session }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [isOdooPreloading, setIsOdooPreloading] = useState(false);
-  const queryClient = useQueryClient();
-  const activeModule =
-    normalizeAdminModule(searchParams.get("module")) ?? "home";
+  const requestedModule = searchParams.get("module");
+  const activeModule = normalizeAdminModule(requestedModule) ?? "home";
   const designatedOwner = isDesignatedOwnerEmail(session.user.email);
   const permissionsQuery = useQuery({
     queryKey: ["current-module-permissions", session.user.id],
@@ -256,17 +242,12 @@ function AdminDashboard({ session }: { session: Session }) {
     enabled: !designatedOwner,
   });
   const owner = designatedOwner || isPermissionOwner(permissionsQuery.data);
-  const currentRole: AdminUserRole = owner
-    ? "owner"
-    : getPermissionRole(permissionsQuery.data as AdminUserModulePermissions);
   const permissionActive = owner || permissionsQuery.data?.is_active !== false;
   const moduleAccess: ModuleAccess = owner
     ? {
         supports: { can_access: true, visibility_scope: "all" },
         inventory: { can_access: true, visibility_scope: "all" },
         policies: { can_access: true, visibility_scope: "all" },
-        reports: { can_access: true, visibility_scope: "all" },
-        marketing: { can_access: true, visibility_scope: "all" },
         forms: { can_access: true, visibility_scope: "all" },
         shipping_quotes: { can_access: true, visibility_scope: "all" },
       }
@@ -275,8 +256,6 @@ function AdminDashboard({ session }: { session: Session }) {
           supports: { can_access: false, visibility_scope: "all" },
           inventory: { can_access: false, visibility_scope: "all" },
           policies: { can_access: false, visibility_scope: "all" },
-          reports: { can_access: false, visibility_scope: "all" },
-          marketing: { can_access: false, visibility_scope: "all" },
           forms: { can_access: false, visibility_scope: "all" },
           shipping_quotes: { can_access: false, visibility_scope: "all" },
         }
@@ -293,14 +272,6 @@ function AdminDashboard({ session }: { session: Session }) {
             permissionsQuery.data,
             "policies",
           ),
-          reports: getModuleAccessFromPermission(
-            permissionsQuery.data,
-            "reports",
-          ),
-          marketing: getModuleAccessFromPermission(
-            permissionsQuery.data,
-            "marketing",
-          ),
           forms: getModuleAccessFromPermission(
             permissionsQuery.data,
             "forms",
@@ -310,93 +281,18 @@ function AdminDashboard({ session }: { session: Session }) {
             "shipping_quotes",
           ),
         };
-  // Pausa reversible de módulos comerciales (Odoo solo cotizador).
-  const commercialModulesEnabled = false as boolean;
-  if (!commercialModulesEnabled) {
-    moduleAccess.reports.can_access = false;
-    moduleAccess.marketing.can_access = false;
-  }
-  const canAccessSalesReports = moduleAccess.reports.can_access;
-  const canOpenReports = canAccessSalesReports;
-  const canManageReportsSettings = owner || currentRole === "manager";
-
   const visibleModule: AdminModule =
     (activeModule === "supports" && !moduleAccess.supports.can_access) ||
     (activeModule === "inventory" && !moduleAccess.inventory.can_access) ||
     (activeModule === "policies" && !moduleAccess.policies.can_access) ||
-    (activeModule === "reports" && !canOpenReports) ||
-    (activeModule === "marketing" && !moduleAccess.marketing.can_access) ||
     (activeModule === "forms" && !moduleAccess.forms.can_access) ||
     (activeModule === "shipping_quotes" && !moduleAccess.shipping_quotes.can_access) ||
     (activeModule === "settings" && !owner)
       ? "home"
       : activeModule;
 
-  const preloadDomain: ReportRequestedDomain | null = canAccessSalesReports ? "sales" : null;
-  const preloadVisibilityScope =
-    currentRole === "sales_agent"
-      ? "own"
-      : moduleAccess.reports.visibility_scope;
-
   useEffect(() => {
-    let active = true;
-
-    if ((!designatedOwner && permissionsQuery.isPending) || !preloadDomain) {
-      queueMicrotask(() => {
-        if (active) setIsOdooPreloading(false);
-      });
-      return () => {
-        active = false;
-      };
-    }
-
-    const filters = buildDefaultFilters(preloadVisibilityScope);
-    queueMicrotask(() => {
-      if (active) setIsOdooPreloading(true);
-    });
-
-    void queryClient
-      .fetchQuery({
-        queryKey: [
-          "commercial-dashboard-dataset",
-          session.user.id,
-          preloadDomain,
-          "fast",
-          filters,
-        ],
-        queryFn: () => getCommercialDataset(filters, preloadDomain, "fast"),
-        staleTime: 1000 * 60 * 3,
-      })
-      .then((dataset) => {
-        saveStoredCommercialDataset(
-          filters,
-          dataset,
-          preloadDomain,
-          session.user.id,
-          "fast",
-        );
-      })
-      .catch((error) => {
-        console.error("No se pudo completar la precarga de Odoo.", error);
-      })
-      .finally(() => {
-        if (active) setIsOdooPreloading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    permissionsQuery.isPending,
-    designatedOwner,
-    preloadDomain,
-    preloadVisibilityScope,
-    queryClient,
-    session.user.id,
-  ]);
-
-  useEffect(() => {
-    if (visibleModule === activeModule) {
+    if (visibleModule === activeModule && (!requestedModule || requestedModule === activeModule)) {
       return;
     }
 
@@ -405,6 +301,7 @@ function AdminDashboard({ session }: { session: Session }) {
         const nextParams = new URLSearchParams(currentParams);
         if (visibleModule === "home") {
           nextParams.delete("module");
+          nextParams.delete("reportsSection");
         } else {
           nextParams.set("module", visibleModule);
         }
@@ -412,7 +309,7 @@ function AdminDashboard({ session }: { session: Session }) {
       },
       { replace: true },
     );
-  }, [activeModule, setSearchParams, visibleModule]);
+  }, [activeModule, requestedModule, setSearchParams, visibleModule]);
 
   function openModule(module: AdminModule) {
     setSearchParams((currentParams) => {
@@ -426,24 +323,11 @@ function AdminDashboard({ session }: { session: Session }) {
     });
   }
 
-  function openReportsModule() {
-    setSearchParams((currentParams) => {
-      const nextParams = new URLSearchParams(currentParams);
-      nextParams.set("module", "reports");
-      if (nextParams.get("reportsSection") === "purchases") nextParams.set("reportsSection", "executive");
-      return nextParams;
-    });
-  }
-
-  function withOdooPreload(content: ReactNode) {
+  function withModuleLoading(content: ReactNode) {
     return (
-      <>
-        <OdooLoadingModal
-          open={isOdooPreloading && visibleModule !== "reports"}
-          title="Preparando los reportes de Odoo"
-        />
+      <Suspense fallback={<div className="page">Cargando módulo...</div>}>
         {content}
-      </>
+      </Suspense>
     );
   }
 
@@ -478,17 +362,14 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (visibleModule === "home") {
-    return withOdooPreload(
+    return withModuleLoading(
       <ModuleHub
         session={session}
         moduleAccess={moduleAccess}
-        canOpenReports={canOpenReports}
         canOpenSettings={owner}
         onOpenSupports={() => openModule("supports")}
         onOpenInventory={() => openModule("inventory")}
         onOpenPolicies={() => openModule("policies")}
-        onOpenReports={openReportsModule}
-        onOpenMarketing={() => openModule("marketing")}
         onOpenForms={() => openModule("forms")}
         onOpenShippingQuotes={() => openModule("shipping_quotes")}
         onOpenSettings={() => openModule("settings")}
@@ -497,7 +378,7 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (visibleModule === "inventory" && moduleAccess.inventory.can_access) {
-    return withOdooPreload(
+    return withModuleLoading(
       <InventoryDashboard
         session={session}
         onOpenHub={() => openModule("home")}
@@ -506,7 +387,7 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (visibleModule === "policies" && moduleAccess.policies.can_access) {
-    return withOdooPreload(
+    return withModuleLoading(
       <PolicyDashboard
         session={session}
         onOpenHub={() => openModule("home")}
@@ -514,36 +395,8 @@ function AdminDashboard({ session }: { session: Session }) {
     );
   }
 
-  if (visibleModule === "reports" && canOpenReports) {
-    return (
-      <ReportsDashboard
-        session={session}
-        visibilityScope={
-          currentRole === "sales_agent"
-            ? "own"
-            : moduleAccess.reports.visibility_scope
-        }
-        canAccessSales={canAccessSalesReports}
-        canAccessPurchases={false}
-        canManageReportsSettings={canManageReportsSettings}
-        onOpenHub={() => openModule("home")}
-      />
-    );
-  }
-
-  if (visibleModule === "marketing" && moduleAccess.marketing.can_access) {
-    return withOdooPreload(
-      <MarketingDashboard
-        session={session}
-        userRole={currentRole}
-        visibilityScope={currentRole === "marketing_agent" ? "all" : moduleAccess.marketing.visibility_scope}
-        onOpenHub={() => openModule("home")}
-      />,
-    );
-  }
-
   if (visibleModule === "forms" && moduleAccess.forms.can_access) {
-    return withOdooPreload(
+    return withModuleLoading(
       <FormsDashboard
         session={session}
         visibilityScope={moduleAccess.forms.visibility_scope}
@@ -553,7 +406,7 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (visibleModule === "shipping_quotes" && moduleAccess.shipping_quotes.can_access) {
-    return withOdooPreload(
+    return withModuleLoading(
       <ShippingQuotesDashboard
         session={session}
         onOpenHub={() => openModule("home")}
@@ -562,7 +415,7 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (visibleModule === "settings" && owner) {
-    return withOdooPreload(
+    return withModuleLoading(
       <SettingsDashboard
         session={session}
         onOpenHub={() => openModule("home")}
@@ -571,17 +424,14 @@ function AdminDashboard({ session }: { session: Session }) {
   }
 
   if (!moduleAccess.supports.can_access) {
-    return withOdooPreload(
+    return withModuleLoading(
       <ModuleHub
         session={session}
         moduleAccess={moduleAccess}
-        canOpenReports={canOpenReports}
         canOpenSettings={owner}
         onOpenSupports={() => openModule("supports")}
         onOpenInventory={() => openModule("inventory")}
         onOpenPolicies={() => openModule("policies")}
-        onOpenReports={openReportsModule}
-        onOpenMarketing={() => openModule("marketing")}
         onOpenForms={() => openModule("forms")}
         onOpenShippingQuotes={() => openModule("shipping_quotes")}
         onOpenSettings={() => openModule("settings")}
@@ -589,7 +439,7 @@ function AdminDashboard({ session }: { session: Session }) {
     );
   }
 
-  return withOdooPreload(
+  return withModuleLoading(
     <SupportAdminDashboard
       session={session}
       onOpenHub={() => openModule("home")}
@@ -600,26 +450,20 @@ function AdminDashboard({ session }: { session: Session }) {
 function ModuleHub({
   session,
   moduleAccess,
-  canOpenReports,
   canOpenSettings,
   onOpenSupports,
   onOpenInventory,
   onOpenPolicies,
-  onOpenReports,
-  onOpenMarketing,
   onOpenForms,
   onOpenShippingQuotes,
   onOpenSettings,
 }: {
   session: Session;
   moduleAccess: ModuleAccess;
-  canOpenReports: boolean;
   canOpenSettings: boolean;
   onOpenSupports: () => void;
   onOpenInventory: () => void;
   onOpenPolicies: () => void;
-  onOpenReports: () => void;
-  onOpenMarketing: () => void;
   onOpenForms: () => void;
   onOpenShippingQuotes: () => void;
   onOpenSettings: () => void;
@@ -628,8 +472,6 @@ function ModuleHub({
     moduleAccess.supports.can_access ||
     moduleAccess.inventory.can_access ||
     moduleAccess.policies.can_access ||
-    canOpenReports ||
-    moduleAccess.marketing.can_access ||
     moduleAccess.forms.can_access ||
     moduleAccess.shipping_quotes.can_access ||
     canOpenSettings;
@@ -692,30 +534,6 @@ function ModuleHub({
                 <FileText size={34} />
               </span>
               <strong>Pólizas</strong>
-            </button>
-          ) : null}
-          {canOpenReports ? (
-            <button
-              type="button"
-              className="module-tile"
-              onClick={onOpenReports}
-            >
-              <span className="module-icon reports-module">
-                <BarChart3 size={34} />
-              </span>
-              <strong>Reportes</strong>
-            </button>
-          ) : null}
-          {moduleAccess.marketing.can_access ? (
-            <button
-              type="button"
-              className="module-tile"
-              onClick={onOpenMarketing}
-            >
-              <span className="module-icon marketing-module">
-                <Megaphone size={34} />
-              </span>
-              <strong>Marketing</strong>
             </button>
           ) : null}
           {moduleAccess.forms.can_access ? (
