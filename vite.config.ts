@@ -15,6 +15,13 @@ export default defineConfig(({ mode }) => {
         name: 'odoo-sales-dev-proxy',
         configureServer(server) {
           server.middlewares.use('/api/reports/odoo-sales', async (req, res, next) => {
+            // También bloquea consultas comerciales en desarrollo.
+            if (true as boolean) {
+              res.statusCode = 403;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Modulo temporalmente deshabilitado.' }));
+              return;
+            }
             if (req.method !== 'GET') {
               next();
               return;
